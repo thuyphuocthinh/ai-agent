@@ -10,7 +10,7 @@ import {
   RunReactLoopRequestDto,
   RunReactLoopResponseDto,
 } from '../../contracts/dtos/react-loop.dto';
-import { McpToolDto } from '../../contracts/dtos/mcp.dto';
+import { McpResourceDto, McpToolDto } from '../../contracts/dtos/mcp.dto';
 import { ReactLoopRunDeps } from './react-loop.interface';
 import { LlmStrategyFactory } from '../strategy/llm-strategy.factory';
 import {
@@ -36,6 +36,8 @@ import { AgentCancellationService } from '../cancellation/agent-cancellation.ser
 import { runCancellable } from '../cancellation/cancellable-run.util';
 import { TurnCancelledError } from './errors/turn-cancelled.error';
 import { capToolResultSize } from '../../common/text/token-budget.util';
+import { buildRuntimeContextPrompt } from '../../common/text/runtime-context-prompt.util';
+import type { RuntimeContextOptions } from '../../contracts/session/chat-session.interface';
 import { MemoryManagerService } from '../../memory/memory-manager.service';
 import { READ_SKILL_TOOL_NAME } from '../../infrastructure/tools/native/read-skill.tool';
 import { ReactLoopRun } from './react-loop-run';
@@ -189,28 +191,34 @@ export class ReactLoopService {
     // Skill gán cứng (workflow/pipeline) thì không dò theo độ khớp. Dò khớp chạy
     // song song với nạp tool/prompt để không cộng thêm độ trễ nối tiếp.
     const forcedSkillSlugs = dto.skills ?? [];
+    const runWithAuth = this.toolProvider.runWithAuth
+      ? <T>(fn: () => Promise<T>) => this.toolProvider.runWithAuth!(dto.authHeader, fn)
+      : <T>(fn: () => Promise<T>) => fn();
     const [{ mcpTools, toolToProviderMap }, systemInstruction, skillMatches] =
-      await Promise.all([
-        this.loadToolsForProviders(
-          targetProviders,
-          dto.prompt,
-          signal,
-          dto.workspaceId,
-        ),
-        this.buildSystemInstruction(
-          primaryProvider,
-          dto.userId,
-          reactModelId,
-          signal,
-          dto.workspaceId,
-          dto.persona,
-          dto.prompt,
-          dto.contextSummary,
-        ),
+      await runWithAuth(() =>
+        Promise.all([
+          this.loadToolsForProviders(
+            targetProviders,
+            dto.prompt,
+            signal,
+            dto.workspaceId,
+          ),
+          this.buildSystemInstruction(
+            primaryProvider,
+            dto.userId,
+            reactModelId,
+            signal,
+            dto.workspaceId,
+            dto.persona,
+            dto.prompt,
+            dto.contextSummary,
+            dto.runtimeContext,
+          ),
         forcedSkillSlugs.length > 0
           ? Promise.resolve<ISkillMatch[]>([])
-          : this.loadSkillMatches(dto.prompt, dto.workspaceId),
-      ]);
+            : this.loadSkillMatches(dto.prompt, dto.workspaceId),
+        ]),
+      );
 
     if (signal.aborted) {
       throw new TurnCancelledError(undefined);
@@ -509,6 +517,7 @@ export class ReactLoopService {
     persona?: PersonaDto,
     userPrompt?: string,
     contextSummary?: string,
+    runtimeContext?: RuntimeContextOptions,
   ): Promise<string> {
     const resourceContents = await this.buildResourcesBlock(
       provider,
@@ -527,6 +536,7 @@ export class ReactLoopService {
     systemInstruction += buildResourcesPrompt(resourceContents);
     systemInstruction += await this.buildPolicyGroundingBlock(userPrompt);
     systemInstruction += buildContextSummaryPrompt(contextSummary);
+    systemInstruction += buildRuntimeContextPrompt(runtimeContext);
 
     return systemInstruction;
   }
@@ -539,11 +549,20 @@ export class ReactLoopService {
     signal?: AbortSignal,
     workspaceId?: string,
   ): Promise<string[]> {
-    const mcpResources = (await this.toolProvider.getResources?.(
-      provider,
-      signal,
-      workspaceId,
-    )) ?? [];
+    let mcpResources: McpResourceDto[] = [];
+    try {
+      mcpResources =
+        (await this.toolProvider.getResources?.(
+          provider,
+          signal,
+          workspaceId,
+        )) ?? [];
+    } catch (error) {
+      this.logger.warn(
+        `Không thể nạp danh sách resource từ ${provider}: ${(error as Error)?.message}`,
+      );
+      return [];
+    }
     return Promise.all(
       mcpResources.map(async (r) => {
         try {

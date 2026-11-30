@@ -1037,5 +1037,60 @@ describe('ChatService', () => {
         }),
       ).rejects.toThrow();
     });
+
+    it('forwards runtimeContext to BullMQ queue job and cancels active turn via stopTurn', async () => {
+      const sessionManager = new ChatSessionManager();
+      const streamFactory = new TurnStreamFactory(agentStream, messages, cancellation as never);
+      const queueSpy = jest.spyOn(queueDispatcher, 'dispatch');
+      const localCancellation = {
+        ...cancellation,
+        requestCancel: jest.fn().mockResolvedValue(undefined),
+      };
+
+      const localService = new ChatService(
+        sessionManager,
+        streamFactory,
+        queueDispatcher,
+        messages,
+        approvals as never,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        localCancellation as never,
+      );
+
+      const turn = await localService.chat({
+        prompt: 'Kiểm tra đơn hôm nay',
+        sessionType: 'single',
+        runtimeContext: {
+          timezone: 'Asia/Ho_Chi_Minh',
+          locale: 'vi-VN',
+          attributes: { currency: 'VND' },
+        },
+      });
+
+      expect(queueSpy).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.anything(),
+        expect.objectContaining({
+          sessionType: 'single',
+          runtimeContext: {
+            timezone: 'Asia/Ho_Chi_Minh',
+            locale: 'vi-VN',
+            attributes: { currency: 'VND' },
+          },
+        }),
+      );
+
+      const stopped = await localService.stopTurn(turn.sessionId, 'msg-running-1');
+      expect(localCancellation.requestCancel).toHaveBeenCalledWith('msg-running-1');
+      expect(stopped).toEqual({
+        stopped: true,
+        sessionId: turn.sessionId,
+        messageId: 'msg-running-1',
+      });
+    });
   });
 });

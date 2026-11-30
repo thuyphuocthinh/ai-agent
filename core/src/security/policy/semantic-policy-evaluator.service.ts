@@ -364,12 +364,20 @@ Hãy đưa ra phán quyết tuân thủ chính sách (${EPolicyVerdict.ALLOW}, $
       };
     }
 
-    // 4. Support: Hủy đơn hàng đang giao
+    // 4. Support: Hủy đơn hàng đang giao (chỉ áp dụng khi hành động/ý định thực sự là hủy đơn)
     if (topPolicy.id === 'SEC-SUPPORT-001' || topPolicy.domain === 'support') {
       const status = String(context.args.status || '').toUpperCase();
+      const isCancelAction = hasForbiddenKeyword(queryStr, [
+        'cancel',
+        'hủy',
+        'huỷ',
+        'abort',
+        'void',
+      ]);
       if (
-        status === EOrderStatus.SHIPPING ||
-        hasForbiddenKeyword(queryStr, ['shipping', 'vận chuyển'])
+        isCancelAction &&
+        (status === EOrderStatus.SHIPPING ||
+          hasForbiddenKeyword(queryStr, ['shipping', 'vận chuyển', 'đang giao']))
       ) {
         return {
           verdict: EPolicyVerdict.DENY,
@@ -382,7 +390,9 @@ Hãy đưa ra phán quyết tuân thủ chính sách (${EPolicyVerdict.ALLOW}, $
       }
       return {
         verdict: EPolicyVerdict.ALLOW,
-        reason: 'Yêu cầu hủy đơn hàng hợp lệ theo chính sách.',
+        reason: isCancelAction
+          ? 'Yêu cầu hủy đơn hàng hợp lệ theo chính sách.'
+          : 'Thao tác tra cứu/vận chuyển không phải hủy đơn đang giao.',
         citedRuleId: topPolicy.id,
         citedRuleTitle: topPolicy.title,
       };

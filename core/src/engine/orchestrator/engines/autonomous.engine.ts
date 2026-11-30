@@ -148,8 +148,22 @@ export class AutonomousEngine implements IExecutionEngine {
     return this.executeFrontlineReAct(context);
   }
 
+  private resolveEffectiveForcedMode(
+    context: EngineExecutionContext,
+  ): string | undefined {
+    const metaForced = context.metadata?.forcedMode;
+    if (
+      typeof metaForced === 'string' &&
+      metaForced !== EForcedExecutionMode.AUTO &&
+      metaForced !== 'auto'
+    ) {
+      return metaForced;
+    }
+    return context.data?.sessionType;
+  }
+
   private shouldTriggerSupervisorPlanning(context: EngineExecutionContext): boolean {
-    const forced = context.metadata?.forcedMode ?? context.data?.sessionType;
+    const forced = this.resolveEffectiveForcedMode(context);
     if (
       forced === EForcedExecutionMode.SUPERVISOR ||
       forced === 'supervisor'
@@ -160,6 +174,9 @@ export class AutonomousEngine implements IExecutionEngine {
       forced === EForcedExecutionMode.SINGLE ||
       forced === 'single'
     ) {
+      return false;
+    }
+    if ((context.agents?.length ?? 0) <= 1) {
       return false;
     }
 
@@ -227,7 +244,14 @@ export class AutonomousEngine implements IExecutionEngine {
       messageId: replyMessageId,
       history,
       ...(context.contextSummary ? { contextSummary: context.contextSummary } : {}),
-      model: process.env.DEFAULT_REACT_MODEL ?? ORCHESTRATION_CONSTANTS.DEFAULT_REACT_MODEL,
+      ...(data.runtimeContext ? { runtimeContext: data.runtimeContext } : {}),
+      model:
+        data.model ??
+        process.env.DEFAULT_REACT_MODEL ??
+        ORCHESTRATION_CONSTANTS.DEFAULT_REACT_MODEL,
+      ...(data.enableCriticReflection !== undefined
+        ? { enableCriticReflection: data.enableCriticReflection }
+        : {}),
       maxSelfCorrectionRetries: 2,
     };
 

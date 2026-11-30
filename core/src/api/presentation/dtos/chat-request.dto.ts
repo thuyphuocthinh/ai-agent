@@ -1,14 +1,94 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
 import {
   ArrayMaxSize,
+  ArrayNotEmpty,
   IsArray,
+  IsBoolean,
   IsNotEmpty,
+  IsObject,
   IsOptional,
   IsString,
   IsUrl,
   IsUUID,
+  MaxLength,
+  Validate,
+  ValidateNested,
+  type ValidationArguments,
+  ValidatorConstraint,
+  type ValidatorConstraintInterface,
 } from 'class-validator';
 import { Trim } from '../../../common/decorators/trim.decorator';
+import type { RuntimeAttributeValue } from '../../../contracts/session/chat-session.interface';
+
+@ValidatorConstraint({ name: 'runtimeAttributes', async: false })
+export class RuntimeAttributesConstraint
+  implements ValidatorConstraintInterface
+{
+  validate(value: unknown): boolean {
+    if (value === undefined) return true;
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+      return false;
+    }
+    const entries = Object.entries(value as Record<string, unknown>);
+    if (entries.length > 20) return false;
+    return entries.every(([key, val]) => {
+      if (!key.trim() || key.length > 64) return false;
+      if (typeof val === 'string') return val.length <= 500;
+      if (typeof val === 'number') return Number.isFinite(val);
+      return typeof val === 'boolean';
+    });
+  }
+
+  defaultMessage(_args: ValidationArguments): string {
+    return 'attributes chỉ nhận tối đa 20 cặp key-value nguyên thủy (string <= 500 chars, finite number, boolean)';
+  }
+}
+
+export class RuntimeContextDto {
+  @ApiPropertyOptional({ example: 'Asia/Ho_Chi_Minh' })
+  @Trim()
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  timezone?: string;
+
+  @ApiPropertyOptional({ example: 'vi-VN' })
+  @Trim()
+  @IsOptional()
+  @IsString()
+  @MaxLength(32)
+  locale?: string;
+
+  @ApiPropertyOptional({ description: 'Chỉ dẫn mức hệ thống từ trusted caller' })
+  @Trim()
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  systemInstructions?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Cặp key-value mở rộng bất kỳ tùy ứng dụng gọi (currency, channel, tier...)',
+    example: { currency: 'VND', channel: 'web' },
+  })
+  @IsOptional()
+  @IsObject()
+  @Validate(RuntimeAttributesConstraint)
+  attributes?: Record<string, RuntimeAttributeValue>;
+}
+
+export class StopTurnRequestDto {
+  @ApiProperty({ description: 'UUID phiên chat đang chạy' })
+  @IsUUID('all', { message: 'sessionId phải là định dạng UUID' })
+  sessionId: string;
+
+  @ApiProperty({ description: 'ID tin nhắn phản hồi đang stream cần dừng' })
+  @Trim()
+  @IsString()
+  @IsNotEmpty({ message: 'messageId không được để trống' })
+  messageId: string;
+}
 
 export class ChatRequestDto {
   @ApiProperty({
@@ -91,4 +171,40 @@ export class ChatRequestDto {
   @IsOptional()
   @IsString()
   sessionType?: string;
+
+  @ApiPropertyOptional({
+    description: 'Danh sách provider MCP được phép dùng trong lượt chạy này (allowlist tổng quát).',
+    example: ['provider_a'],
+    type: [String],
+  })
+  @IsOptional()
+  @IsArray({ message: 'allowedProviders phải là một mảng tên provider' })
+  @ArrayNotEmpty({ message: 'allowedProviders không được là mảng rỗng khi đã truyền' })
+  @ArrayMaxSize(20, { message: 'Tối đa 20 providers trong allowedProviders' })
+  @IsString({ each: true, message: 'Mỗi phần tử trong allowedProviders phải là chuỗi' })
+  allowedProviders?: string[];
+
+  @ApiPropertyOptional({
+    description: 'Model override tùy chọn cho lượt chạy (chỉ caller nội bộ đáng tin cậy)',
+    example: 'claude-sonnet-4-5',
+  })
+  @Trim()
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  model?: string;
+
+  @ApiPropertyOptional({
+    description: 'Bật/tắt bộ tự kiểm tra phản xạ (Critic Reflection) cho lượt chạy này',
+  })
+  @IsOptional()
+  @IsBoolean()
+  enableCriticReflection?: boolean;
+
+  @ApiPropertyOptional({ type: RuntimeContextDto })
+  @IsOptional()
+  @IsObject()
+  @ValidateNested()
+  @Type(() => RuntimeContextDto)
+  runtimeContext?: RuntimeContextDto;
 }

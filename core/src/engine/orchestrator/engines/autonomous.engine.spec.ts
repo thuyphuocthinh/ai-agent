@@ -252,5 +252,66 @@ describe('AutonomousEngine', () => {
         undefined,
       );
     });
+
+    it('giữ Single-Provider Fast-Path ở Frontline ReAct và chuyển tiếp runtimeContext khi chỉ có 1 agent dù history vượt ngưỡng', async () => {
+      const largeSingleAgentContext: EngineExecutionContext = {
+        ...baseContext,
+        data: {
+          ...baseContext.data,
+          runtimeContext: {
+            timezone: 'Asia/Ho_Chi_Minh',
+            locale: 'vi-VN',
+          },
+        },
+        prompt: 'x'.repeat(35000),
+        agents: [
+          { provider: 'ecom_guest', label: 'Guest Storefront' } as AvailableAgentDto,
+        ],
+      };
+
+      await engine.execute(largeSingleAgentContext);
+
+      expect(mockSupervisor.plan).not.toHaveBeenCalled();
+      expect(mockReactLoop.run).toHaveBeenCalledWith(
+        expect.objectContaining({
+          provider: 'ecom_guest',
+          runtimeContext: {
+            timezone: 'Asia/Ho_Chi_Minh',
+            locale: 'vi-VN',
+          },
+        }),
+        undefined,
+      );
+    });
+
+    it('bỏ qua metadata.forcedMode="auto" để sessionType="supervisor" hoạt động và chuyển tiếp model + enableCriticReflection', async () => {
+      const supervisorSpy = jest.spyOn(
+        engine as unknown as { executeSupervisorPlanning: () => Promise<AnswerResult> },
+        'executeSupervisorPlanning',
+      );
+      const ctx: EngineExecutionContext = {
+        ...baseContext,
+        data: {
+          ...baseContext.data,
+          sessionType: 'supervisor',
+          model: 'claude-sonnet-4-5',
+          enableCriticReflection: true,
+        },
+        metadata: {
+          forcedMode: 'auto',
+        },
+      };
+
+      await engine.execute(ctx);
+
+      expect(supervisorSpy).toHaveBeenCalledTimes(1);
+      expect(mockReactLoop.run).toHaveBeenCalledWith(
+        expect.objectContaining({
+          model: 'claude-sonnet-4-5',
+          enableCriticReflection: true,
+        }),
+        undefined,
+      );
+    });
   });
 });

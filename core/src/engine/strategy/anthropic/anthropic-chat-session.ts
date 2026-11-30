@@ -19,6 +19,20 @@ import { attachLlmCostMetadata } from '../../../common/text/llm-cost.util';
 // giá trị đủ dùng cho câu trả lời text + vài tool-call.
 export const MAX_TOKENS = 4096;
 
+/**
+ * Đặt breakpoint `ephemeral` vào phần tử tool cuối cùng (theo khuyến nghị Anthropic)
+ * để toàn bộ danh sách schema MCP tools được tái sử dụng qua mọi step ReAct.
+ */
+function withToolPromptCache(tools: Tool[]): Tool[] {
+  if (tools.length === 0) return tools;
+  const lastIndex = tools.length - 1;
+  return tools.map((tool, index) =>
+    index === lastIndex
+      ? { ...tool, cache_control: { type: 'ephemeral' as const } }
+      : tool,
+  );
+}
+
 export class AnthropicChatSession implements LlmChatSession {
   private readonly model: string;
   private readonly temperature?: number;
@@ -42,11 +56,13 @@ export class AnthropicChatSession implements LlmChatSession {
     this.model = opts.model;
     this.temperature = opts.temperature;
     this.system = opts.systemInstruction;
-    this.tools = opts.tools.map((t) => ({
-      name: t.name,
-      description: t.description,
-      input_schema: t.parameters as Tool.InputSchema,
-    }));
+    this.tools = withToolPromptCache(
+      opts.tools.map((t) => ({
+        name: t.name,
+        description: t.description,
+        input_schema: t.parameters as Tool.InputSchema,
+      })),
+    );
     this.messages = opts.history.map((h) => ({
       role: h.role === 'model' ? 'assistant' : 'user',
       content: h.text,
@@ -118,6 +134,10 @@ export class AnthropicChatSession implements LlmChatSession {
       attachLlmCostMetadata(this.model, {
         inputTokens: message.usage.input_tokens,
         outputTokens: message.usage.output_tokens,
+        cacheCreationTokens:
+          message.usage.cache_creation_input_tokens ?? undefined,
+        cacheReadTokens:
+          message.usage.cache_read_input_tokens ?? undefined,
       });
     }
 

@@ -22,10 +22,14 @@ export class AnthropicStrategy implements LlmStrategy {
   constructor() {
     const apiKey = process.env.ANTHROPIC_API_KEY;
     if (apiKey) {
-      const baseURL =
-        process.env.AI_ROUTER_URL || 'http://localhost:20128/v1';
-      // maxRetries: SDK tự retry lỗi tạm thời (429/5xx) với backoff, giống OpenAI.
-      this.client = new Anthropic({ apiKey, baseURL, maxRetries: 3 });
+      const baseURL = process.env.ANTHROPIC_BASE_URL?.trim();
+      // Không đọc AI_ROUTER_URL (dành cho OpenAI-compatible); để trống baseURL sẽ
+      // dùng endpoint chính thức https://api.anthropic.com của Anthropic SDK.
+      this.client = new Anthropic({
+        apiKey,
+        ...(baseURL ? { baseURL } : {}),
+        maxRetries: 3,
+      });
     } else {
       this.logger.warn(
         'ANTHROPIC_API_KEY is not defined in environment variables',
@@ -81,6 +85,10 @@ export class AnthropicStrategy implements LlmStrategy {
           attachLlmCostMetadata(params.model, {
             inputTokens: message.usage.input_tokens,
             outputTokens: message.usage.output_tokens,
+            cacheCreationTokens:
+              message.usage.cache_creation_input_tokens ?? undefined,
+            cacheReadTokens:
+              message.usage.cache_read_input_tokens ?? undefined,
           });
         }
         return message;

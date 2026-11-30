@@ -41,6 +41,29 @@ describe('AnthropicStrategy', () => {
   afterEach(() => {
     jest.clearAllMocks();
     delete process.env.ANTHROPIC_API_KEY;
+    delete process.env.ANTHROPIC_BASE_URL;
+    delete process.env.AI_ROUTER_URL;
+  });
+
+  it('does not inherit AI_ROUTER_URL and only sets baseURL when ANTHROPIC_BASE_URL is provided', async () => {
+    const MockAnthropic = (await import('@anthropic-ai/sdk')).default as unknown as jest.Mock;
+    MockAnthropic.mockClear();
+
+    process.env.AI_ROUTER_URL = 'https://api.openai.com/v1';
+    delete process.env.ANTHROPIC_BASE_URL;
+    await createStrategy();
+    expect(MockAnthropic).toHaveBeenCalledWith(
+      expect.not.objectContaining({ baseURL: expect.anything() }),
+    );
+
+    MockAnthropic.mockClear();
+    process.env.ANTHROPIC_BASE_URL = 'https://claude-proxy.internal/v1';
+    await createStrategy();
+    expect(MockAnthropic).toHaveBeenCalledWith(
+      expect.objectContaining({
+        baseURL: 'https://claude-proxy.internal/v1',
+      }),
+    );
   });
 
   it('throws LLM_PROVIDER_NOT_CONFIGURED when ANTHROPIC_API_KEY is missing', async () => {
@@ -97,6 +120,12 @@ describe('AnthropicStrategy', () => {
       // system truyền qua tham số "system" riêng, KHÔNG nằm trong mảng messages (khác OpenAI)
       const firstCallArgs = mockStream.mock.calls[0][0];
       expect(firstCallArgs.system[0].text).toBe('system prompt');
+      expect(firstCallArgs.tools).toEqual([
+        expect.objectContaining({
+          name: 'get_schema',
+          cache_control: { type: 'ephemeral' },
+        }),
+      ]);
       expect(firstCallArgs.messages.slice(0, 2)).toEqual([
         { role: 'assistant', content: 'chào' },
         { role: 'user', content: 'hỏi gì đó' },

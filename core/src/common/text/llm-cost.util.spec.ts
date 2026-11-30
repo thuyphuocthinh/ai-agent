@@ -39,6 +39,18 @@ describe('estimateCostUsd (Giai đoạn 4, Step 7)', () => {
 
     expect(cost).toBeNull();
   });
+
+  it('computes Anthropic cacheCreation (1.25x) and cacheRead (0.1x) token costs for claude-sonnet-4-5', () => {
+    const cost = estimateCostUsd('claude-sonnet-4-5', {
+      inputTokens: 100_000,
+      outputTokens: 10_000,
+      cacheCreationTokens: 200_000,
+      cacheReadTokens: 1_000_000,
+    });
+
+    // input: 0.1 * 3 = 0.3; output: 0.01 * 15 = 0.15; cacheWrite: 0.2 * 3 * 1.25 = 0.75; cacheRead: 1 * 3 * 0.1 = 0.3
+    expect(cost).toBeCloseTo(1.5, 5);
+  });
 });
 
 describe('attachLlmCostMetadata (Giai đoạn 4, Step 7)', () => {

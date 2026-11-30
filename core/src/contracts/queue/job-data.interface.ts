@@ -1,4 +1,5 @@
 import { EJobName } from '../../constants/queue.constant';
+import type { RuntimeContextOptions } from '../session/chat-session.interface';
 
 export interface IProcessAiTriggerJobData {
   userId: string;
@@ -17,6 +18,16 @@ export interface IProcessAiTriggerJobData {
    * Nếu có, TurnResolverService sẽ dùng trực tiếp mà không cần đọc lại từ DB (giữ DB sạch cho UI).
    */
   prompt?: string;
+  /** Transient Authorization header forwarded to downstream MCP calls; never persisted to DB. */
+  authHeader?: string;
+  /** Optional generic allowlist of provider IDs scoped to this turn by caller/gateway. */
+  allowedProviders?: string[];
+  /** Optional trusted runtime context injected into orchestration prompts. */
+  runtimeContext?: RuntimeContextOptions;
+  /** Optional trusted model override per turn (e.g. claude-sonnet-4-5, deepseek-chat). */
+  model?: string;
+  /** Optional trusted critic reflection toggle per turn. */
+  enableCriticReflection?: boolean;
 }
 
 export interface IProcessApprovalJobData {

@@ -2,6 +2,7 @@ import { Logger } from '@nestjs/common';
 import {
   EXECUTE_WRITE_QUERY_TOOL,
   SQL_SERVER_PROVIDER,
+  SYSTEM_MCP_PROVIDERS,
 } from '@agent/core/constants';
 import { RunReactLoopRequestDto } from '../../../contracts/dtos/react-loop.dto';
 import { McpToolDto } from '../../../contracts/dtos/mcp.dto';
@@ -121,16 +122,22 @@ export class ToolRiskGate {
   async checkPreflight(name: string): Promise<string | null> {
     if (!this.preflightGuard) return null;
     const toolDef = this.mcpTools.find((t) => t.name === name);
+    const provider = this.resolveProvider(name);
     const requiredScopes =
       toolDef?.requiredScopes ?? toolDef?.annotations?.requiredScopes ?? [];
+    const defaultAuthType = SYSTEM_MCP_PROVIDERS.includes(
+      provider as (typeof SYSTEM_MCP_PROVIDERS)[number],
+    )
+      ? EProviderAuthType.SYSTEM
+      : EProviderAuthType.OAUTH2;
     const authType =
       (toolDef?.authType as EProviderAuthType) ??
       (toolDef?.annotations?.authType as EProviderAuthType) ??
-      EProviderAuthType.OAUTH2;
+      defaultAuthType;
 
     const check = await this.preflightGuard.check(
       this.dto.userId,
-      this.resolveProvider(name),
+      provider,
       requiredScopes,
       authType,
     );

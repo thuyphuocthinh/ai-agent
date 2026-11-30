@@ -15,6 +15,7 @@ export interface ToolContext {
   workspaceId?: string;
   conversationId?: string;
   messageId?: string;
+  authHeader?: string;
   signal?: AbortSignal;
 }
 
@@ -51,6 +52,14 @@ export interface IToolProvider {
     signal?: AbortSignal,
     workspaceId?: string,
   ): Promise<McpResourceDto[]>;
+
+  /**
+   * Chạy một khối thao tác (VD: nạp tools/resources cho 1 lượt ReAct) kèm Authorization context.
+   */
+  runWithAuth?<T>(
+    authHeader: string | undefined,
+    fn: () => Promise<T>,
+  ): Promise<T>;
 
   /**
    * Đọc nội dung chi tiết của một resource ngữ cảnh.

@@ -383,6 +383,19 @@ describe('Semantic Policy RAG & Domain-Agnostic Guardrails Integration Tests', (
       expect(decision?.status).toBe(EPolicyStatus.POLICY_VIOLATION);
       expect(decision?.reason).toMatch(/vận chuyển|shipping/i);
     });
+
+    it('không chặn nhầm công cụ estimate_shipping_fee dù tên chứa từ khóa shipping', async () => {
+      const gate = createTestGate({
+        prompt: 'Ước tính phí vận chuyển cho địa chỉ đã lưu',
+      });
+
+      const decision = await gate.evaluatePolicy('estimate_shipping_fee', {
+        addressId: 'a7b7c7d7-e7f7-4a7b-8c7d-e7f7a7b7c7d7',
+        weightInGrams: 500,
+      });
+
+      expect(decision?.allowed).toBe(true);
+    });
   });
 
   describe('4. Cross-Domain Idempotency & SHA-256 Canonical Fingerprint', () => {

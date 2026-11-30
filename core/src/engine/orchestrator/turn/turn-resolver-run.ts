@@ -284,6 +284,7 @@ export class TurnResolverRun {
             signal: this.signal,
             channelId: conversationId,
             workspaceId: this.data.workspaceId,
+            runtimeContext: this.data.runtimeContext,
           })
         : await this.supervisor.plan(
             this.prompt,

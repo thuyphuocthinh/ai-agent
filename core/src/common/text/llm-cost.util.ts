@@ -7,6 +7,9 @@ export interface TokenUsage {
   // OpenAI trả về khi prompt cache hit (prefix giống hệt lần gọi trước) —
   // phần này được tính giá rẻ hơn hẳn input thường. undefined/0 = không cache.
   cachedTokens?: number;
+  // Anthropic trả về riêng cache creation (1.25x input) và cache read (0.1x input).
+  cacheCreationTokens?: number;
+  cacheReadTokens?: number;
 }
 
 // Giai đoạn 4, Step 7 — giá THAM KHẢO (USD/1 triệu token), lấy từ
@@ -25,9 +28,21 @@ export function estimateCostUsd(
     ) as any;
   }
   if (!entry) return null;
+
+  const cacheWriteCost =
+    ((usage.cacheCreationTokens ?? 0) / 1_000_000) *
+    entry.pricePerMillionInputTokens *
+    1.25;
+  const cacheReadCost =
+    ((usage.cacheReadTokens ?? 0) / 1_000_000) *
+    entry.pricePerMillionInputTokens *
+    0.1;
+
   return (
     (usage.inputTokens / 1_000_000) * entry.pricePerMillionInputTokens +
-    (usage.outputTokens / 1_000_000) * entry.pricePerMillionOutputTokens
+    (usage.outputTokens / 1_000_000) * entry.pricePerMillionOutputTokens +
+    cacheWriteCost +
+    cacheReadCost
   );
 }
 
@@ -79,6 +94,7 @@ export function attachLlmCostMetadata(
   if (!runTree) return;
 
   const totalCostUsd = estimateCostUsd(modelId, usage);
+  const effectiveCached = usage.cachedTokens ?? usage.cacheReadTokens;
   runTree.metadata = {
     usage_metadata: {
       input_tokens: usage.inputTokens,
@@ -88,8 +104,11 @@ export function attachLlmCostMetadata(
       // của họ) — model mới/ít phổ biến (VD gemini-3.5-flash) có thể chưa có
       // trong bảng giá LangSmith, số tự tính từ LLM_MODEL_REGISTRY đáng tin hơn.
       ...(totalCostUsd !== null ? { total_cost: totalCostUsd } : {}),
-      ...(usage.cachedTokens !== undefined
-        ? { cached_tokens: usage.cachedTokens }
+      ...(effectiveCached !== undefined
+        ? { cached_tokens: effectiveCached }
+        : {}),
+      ...(usage.cacheCreationTokens !== undefined
+        ? { cache_creation_input_tokens: usage.cacheCreationTokens }
         : {}),
     },
   };

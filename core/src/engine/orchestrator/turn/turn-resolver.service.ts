@@ -14,10 +14,22 @@ import {
 } from '../../../contracts';
 import { SupervisorService } from '../../supervisor/supervisor.service';
 import { AgentDiscoveryService } from '../../discovery/agent-discovery.service';
+import { AvailableAgentDto } from '../../../contracts/dtos/supervisor.dto';
 import { AnswerResult } from '../../../contracts/engine/orchestration-answer.types';
 import { MemoryManagerService } from '../../../memory/memory-manager.service';
 import { EffectiveConversationContext } from '../../../contracts/memory/conversation-compaction.interface';
 import { ConversationCompactionService } from '../context/conversation-compaction.service';
+
+function filterByAllowedProviders(
+  agents: AvailableAgentDto[],
+  allowedProviders?: string[],
+): AvailableAgentDto[] {
+  if (!allowedProviders || allowedProviders.length === 0) {
+    return agents;
+  }
+  const allowSet = new Set(allowedProviders);
+  return agents.filter((agent) => allowSet.has(agent.provider));
+}
 
 /**
  * TurnResolverService
@@ -63,7 +75,7 @@ export class TurnResolverService {
       ORCHESTRATION_CONSTANTS.DEFAULT_REACT_MODEL;
     const charBudget = this.memoryManager.buildBudget(modelId).historyCharBudget;
 
-    const [prompt, agents, effectiveContext] = await Promise.all([
+    const [prompt, discoveredAgents, effectiveContext] = await Promise.all([
       data.prompt
         ? Promise.resolve(data.prompt)
         : this.messageSink.getMessageText({ id: messageId, userId }),
@@ -79,6 +91,10 @@ export class TurnResolverService {
         charBudget,
       ),
     ]);
+    const agents = filterByAllowedProviders(
+      discoveredAgents,
+      data.allowedProviders,
+    );
     const { summary: contextSummary, recentTurns: history } = effectiveContext;
 
     const decision = await this.router.route({

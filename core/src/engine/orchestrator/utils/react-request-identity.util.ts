@@ -26,5 +26,6 @@ export function buildReactRequestIdentity(
     tenantId: data.tenantId,
     channelType: data.sessionType ?? data.channelType ?? 'web',
     sessionType: data.sessionType,
+    ...(data.authHeader ? { authHeader: data.authHeader } : {}),
   };
 }

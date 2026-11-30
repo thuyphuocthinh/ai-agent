@@ -1,5 +1,9 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { CACHE, PROVIDER_DESCRIPTIONS } from '@agent/core/constants';
+import {
+  CACHE,
+  PROVIDER_DESCRIPTIONS,
+  SYSTEM_MCP_PROVIDERS,
+} from '@agent/core/constants';
 import { AGENT_REGISTRY } from '../../infrastructure/tools/dynamic/agents.registry';
 import { AvailableAgentDto } from '../../contracts/dtos/supervisor.dto';
 import { CachedService } from '../../infrastructure/redis/cached.service';
@@ -99,14 +103,12 @@ export class AgentDiscoveryService {
   }
 
   private getSystemAgents(): AvailableAgentDto[] {
-    const provider = 'compute';
-    if (!AGENT_REGISTRY[provider]?.endpoint) return [];
-    return [
-      {
+    return SYSTEM_MCP_PROVIDERS
+      .filter((provider) => Boolean(AGENT_REGISTRY[provider]?.endpoint))
+      .map((provider) => ({
         provider,
         label: AGENT_REGISTRY[provider].label,
         description: PROVIDER_DESCRIPTIONS[provider] ?? '',
-      },
-    ];
+      }));
   }
 }

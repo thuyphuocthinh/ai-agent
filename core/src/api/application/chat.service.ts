@@ -66,6 +66,7 @@ import {
 } from '../../common/errors';
 import { ImagePromptEnricherUtil } from '../../common/text/image-prompt-enricher.util';
 import { IChatSession } from '../../contracts/session/chat-session.interface';
+import { AgentCancellationService } from '../../engine/cancellation/agent-cancellation.service';
 
 const HISTORY_LIMIT = 200;
 
@@ -95,6 +96,8 @@ export class ChatService {
     @Optional()
     @Inject(IMAGE_OCR_SERVICE)
     private readonly ocrService?: IImageOcrService,
+    @Optional()
+    private readonly cancellation?: AgentCancellationService,
   ) {}
 
   /**
@@ -294,6 +297,17 @@ export class ChatService {
       channelType,
       workflowId: options.workflowId,
       prompt,
+      ...(options.authHeader ? { authHeader: options.authHeader } : {}),
+      ...(options.allowedProviders?.length
+        ? { allowedProviders: options.allowedProviders }
+        : {}),
+      ...(options.runtimeContext
+        ? { runtimeContext: options.runtimeContext }
+        : {}),
+      ...(options.model ? { model: options.model } : {}),
+      ...(options.enableCriticReflection !== undefined
+        ? { enableCriticReflection: options.enableCriticReflection }
+        : {}),
     };
 
     void this.queueDispatcher
@@ -351,6 +365,27 @@ export class ChatService {
       throw this.toHttpException(error);
     }
     return { sessionId: session.id, stream: turn.stream, cancel: turn.cancel, close: turn.close };
+  }
+
+  async stopTurn(
+    sessionId: string,
+    messageId: string,
+  ): Promise<{ stopped: true; sessionId: string; messageId: string }> {
+    const session = await this.sessionManager.get(sessionId);
+    if (!session) throw new ChatSessionNotFoundException(sessionId);
+
+    if (this.eventLog) {
+      const meta = await this.eventLog.getMeta(messageId);
+      if (meta?.conversationId && meta.conversationId !== session.conversationId) {
+        throw new StreamReconnectInvalidException(
+          'Lượt chạy không thuộc phiên làm việc này',
+          { sessionId, messageId },
+        );
+      }
+    }
+
+    await this.cancellation?.requestCancel(messageId);
+    return { stopped: true, sessionId, messageId };
   }
 
   async getPendingApproval(conversationId: string): Promise<IPendingApprovalDto | null> {

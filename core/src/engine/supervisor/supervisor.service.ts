@@ -9,6 +9,7 @@ import {
   SUPERVISOR_PLAN_SCHEMA,
   SUPERVISOR_PLAN_SCHEMA_NO_ANSWER,
   PROVIDER_DESCRIPTIONS,
+  SYSTEM_MCP_PROVIDERS,
   ESupervisorVerdict,
 } from '@agent/core/constants';
 import { McpAuthClientService } from '../../infrastructure/tools/mcp/mcp-auth-client.service';
@@ -56,6 +57,8 @@ import {
   capRoundResults,
   capToolResultSize,
 } from '../../common/text/token-budget.util';
+import { buildRuntimeContextPrompt } from '../../common/text/runtime-context-prompt.util';
+import type { RuntimeContextOptions } from '../../contracts/session/chat-session.interface';
 import { hasPendingActionStep } from '../../common/pending-action-step.util';
 import { MetricsRegistryService } from '../../infrastructure/resilience/metrics-registry.service';
 import { MemoryManagerService } from '../../memory/memory-manager.service';
@@ -76,6 +79,7 @@ export interface SupervisorPlanRequestOptions {
   readonly signal?: AbortSignal;
   readonly channelId?: string;
   readonly workspaceId?: string;
+  readonly runtimeContext?: RuntimeContextOptions;
 }
 
 @Injectable()
@@ -126,15 +130,13 @@ export class SupervisorService {
   }
 
   private getSystemAgents(): AvailableAgentDto[] {
-    const provider = 'compute';
-    if (!AGENT_REGISTRY[provider]?.endpoint) return [];
-    return [
-      {
+    return SYSTEM_MCP_PROVIDERS
+      .filter((provider) => Boolean(AGENT_REGISTRY[provider]?.endpoint))
+      .map((provider) => ({
         provider,
         label: AGENT_REGISTRY[provider].label,
         description: PROVIDER_DESCRIPTIONS[provider] ?? '',
-      },
-    ];
+      }));
   }
 
   async getAvailableAgents(
@@ -232,6 +234,7 @@ export class SupervisorService {
       if (blocked) return blocked;
 
       const policyGuidance = await this.buildPolicyGuidance(prompt);
+      const runtimePrompt = buildRuntimeContextPrompt(options.runtimeContext);
 
       const fullPrompt = this.promptBuilder.buildPlanPrompt({
         originalPrompt: prompt,
@@ -251,7 +254,7 @@ export class SupervisorService {
         (attemptSignal) =>
           strategy.generateStructured<SupervisorPlanDto>({
             model,
-            systemInstruction: `${SUPERVISOR_PLANNING_PROMPT}${policyGuidance}\n${agentListText}`,
+            systemInstruction: `${SUPERVISOR_PLANNING_PROMPT}${policyGuidance}${runtimePrompt}\n${agentListText}`,
             prompt: fullPrompt,
             schema: planSchema,
             signal: attemptSignal,

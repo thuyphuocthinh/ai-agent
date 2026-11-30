@@ -2,6 +2,7 @@ import { ChatHistoryTurnDto } from './message-client.dto';
 import { EStepExecutionStatus } from '@agent/core/constants';
 import { PersonaDto } from './supervisor.dto';
 import { IClarificationQuestion } from '../engine/clarification.types';
+import type { RuntimeContextOptions } from '../session/chat-session.interface';
 
 export class RunReactLoopRequestDto {
   prompt: string;
@@ -51,6 +52,9 @@ export class RunReactLoopRequestDto {
   // Bật/tắt bộ thẩm định phản xạ (Critic Grounding Check) trước khi chốt câu trả lời cuối.
   // Mặc định: true. Nếu tắt (false), loop bypass kiểm tra hoàn toàn (Zero Cost / Fast path).
   enableCriticReflection?: boolean;
+  // Transient Authorization header forwarded to downstream MCP tools for the active turn.
+  authHeader?: string;
+  runtimeContext?: RuntimeContextOptions;
 }
 
 export class ToolCallTraceDto {

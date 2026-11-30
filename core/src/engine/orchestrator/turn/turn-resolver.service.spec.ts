@@ -2277,5 +2277,48 @@ describe('TurnResolverService (Plan-and-Execute, xem accuracy.md)', () => {
         }),
       );
     });
+
+    it('filters discovered agents by allowedProviders when caller provides an allowlist', async () => {
+      const mockEngine = {
+        id: 'autonomous',
+        execute: jest.fn().mockResolvedValue({ content: 'ok', toolCalls: [] }),
+        resume: jest.fn(),
+      };
+      const mockDiscovery = {
+        getAvailableAgents: jest.fn().mockResolvedValue([
+          { provider: 'provider_public', label: 'Public', description: '' },
+          { provider: 'provider_private', label: 'Private', description: '' },
+        ]),
+      };
+
+      const wiredService = new TurnResolverService(
+        mockMessageClient as never,
+        mockSupervisor as never,
+        mockMemoryManager as never,
+        { get: jest.fn().mockReturnValue(mockEngine) } as never,
+        { route: jest.fn().mockResolvedValue({ mode: 'autonomous', engineId: 'autonomous' }) } as never,
+        undefined,
+        mockDiscovery as never,
+      );
+
+      await wiredService.resolveAnswer(
+        {
+          userId: 'usr-1',
+          channelId: 'conv-scope',
+          conversationId: 'conv-scope',
+          messageId: 'msg-scope',
+          allowedProviders: ['provider_public'],
+        },
+        'reply-scope',
+      );
+
+      expect(mockEngine.execute).toHaveBeenCalledWith(
+        expect.objectContaining({
+          agents: [
+            { provider: 'provider_public', label: 'Public', description: '' },
+          ],
+        }),
+      );
+    });
   });
 });

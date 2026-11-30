@@ -3,11 +3,13 @@ import {
   Body,
   Controller,
   Get,
+  Headers,
   HttpCode,
   HttpStatus,
   Post,
   Query,
   Res,
+  UseGuards,
 } from '@nestjs/common';
 import {
   ApiBadRequestResponse,
@@ -27,8 +29,10 @@ import {
   CursorPageMetaDto,
   PaginatedResult,
   ConversationItemDto,
+  StopTurnRequestDto,
   StreamReconnectQueryDto,
 } from '../dtos';
+import { TrustedRuntimeContextGuard } from '../guards';
 import { BypassTransform } from '../decorators/bypass-transform.decorator';
 import { ChatService } from '../../application/chat.service';
 import { UiStreamPresenter } from '../presenters/ui-stream.presenter';
@@ -47,6 +51,7 @@ export class ChatController {
 
   @Post('chat')
   @BypassTransform()
+  @UseGuards(TrustedRuntimeContextGuard)
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'Gửi chỉ thị hội thoại tới AI Agent Engine',
@@ -56,9 +61,25 @@ export class ChatController {
   @ApiProduces('text/event-stream')
   @ApiOkResponse({ description: 'UI Message Stream (SSE)' })
   @ApiBadRequestResponse({ description: 'Dữ liệu prompt không hợp lệ hoặc thiếu thông tin' })
-  async chat(@Body() dto: ChatRequestDto, @Res() res: ServerResponse): Promise<void> {
-    const turn = await this.chatService.chat(dto);
+  async chat(
+    @Body() dto: ChatRequestDto,
+    @Headers('authorization') authHeader: string | undefined,
+    @Res() res: ServerResponse,
+  ): Promise<void> {
+    const input = authHeader ? { ...dto, authHeader } : dto;
+    const turn = await this.chatService.chat(input);
     await this.streamPresenter.pipe(res, turn);
+  }
+
+  @Post('stop')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Dừng lượt chat đang chạy trong hàng đợi nền',
+  })
+  async stop(
+    @Body() dto: StopTurnRequestDto,
+  ): Promise<{ stopped: true; sessionId: string; messageId: string }> {
+    return this.chatService.stopTurn(dto.sessionId, dto.messageId);
   }
 
   @Post('approve')

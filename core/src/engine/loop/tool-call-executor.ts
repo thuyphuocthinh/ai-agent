@@ -13,7 +13,7 @@ import {
   SQL_SERVER_PROVIDER,
 } from '@agent/core/constants';
 import { extractTextFromMcpResult } from '@agent/core/common';
-import { IStreamSink, IToolProvider } from '../../contracts';
+import { IStreamSink, IToolProvider, ToolContext } from '../../contracts';
 import {
   RunReactLoopRequestDto,
   ToolCallTraceDto,
@@ -632,17 +632,26 @@ export class ToolCallExecutor {
       workspaceId: this.dto.workspaceId,
       messageId: this.dto.messageId,
     };
+    const context = this.buildToolContext(rawName);
+    return context
+      ? this.toolProvider.callTool(callDto, this.signal, context)
+      : this.toolProvider.callTool(callDto, this.signal);
+  }
+
+  private buildToolContext(rawName: string): ToolContext | undefined {
+    const context: ToolContext = {};
     const convId = this.dto.conversationId ?? this.dto.channelId;
     if (
       convId &&
       (rawName === CONV_ARTIFACT_READ_TOOL_NAME ||
         rawName === HISTORY_SEARCH_TOOL_NAME)
     ) {
-      return this.toolProvider.callTool(callDto, this.signal, {
-        conversationId: convId,
-      });
+      context.conversationId = convId;
     }
-    return this.toolProvider.callTool(callDto, this.signal);
+    if (this.dto.authHeader) {
+      context.authHeader = this.dto.authHeader;
+    }
+    return Object.keys(context).length > 0 ? context : undefined;
   }
 
   private async runToolCall(

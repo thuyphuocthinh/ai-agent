@@ -44,6 +44,9 @@ export class McpAuthClientService {
         connected_at: null,
       }));
     }
+    if (!this.baseUrl?.trim()) {
+      return [];
+    }
     try {
       const res = await axios.get(`${this.baseUrl}/connect/status`, {
         params: { owner_id: ownerId },

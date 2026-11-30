@@ -1,4 +1,5 @@
 import { Injectable, Logger, Optional } from '@nestjs/common';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { RpcException } from '@nestjs/microservices';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
@@ -33,6 +34,24 @@ const MCP_TOOLS_CACHE_TTL_MS = 300_000;
 const MCP_RESOURCE_CONTENT_CACHE_TTL_MS = 300_000;
 const MAX_CONCURRENT_MCP_CALLS_PER_PROVIDER = 5;
 
+function isNonRetryableAuthError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') {
+    const text = String(error);
+    return /HTTP\s*(401|403)\b|"status"\s*:\s*(401|403)\b/i.test(text);
+  }
+  const record = error as { code?: unknown; status?: unknown; message?: unknown };
+  if (
+    record.code === 401 ||
+    record.code === 403 ||
+    record.status === 401 ||
+    record.status === 403
+  ) {
+    return true;
+  }
+  const message = typeof record.message === 'string' ? record.message : '';
+  return /HTTP\s*(401|403)\b|"status"\s*:\s*(401|403)\b/i.test(message);
+}
+
 interface CacheEntry<T> {
   data: T[];
   fetchedAt: number;
@@ -47,6 +66,7 @@ interface ClientCacheEntry {
 export class McpToolConnectorService implements IToolProvider {
   private readonly logger = new Logger(McpToolConnectorService.name);
   private readonly clients = new Map<string, ClientCacheEntry>();
+  private readonly callAuthStorage = new AsyncLocalStorage<string | undefined>();
   private readonly toolsCache = new Map<string, CacheEntry<McpToolDto>>();
   private readonly resourcesCache = new Map<string, CacheEntry<McpResourceDto>>();
   private readonly promptsCache = new Map<string, CacheEntry<McpPromptDto>>();
@@ -106,7 +126,16 @@ export class McpToolConnectorService implements IToolProvider {
     const client = new Client({ name: 'orchestration', version: '1.0.0' });
     const transport = new StreamableHTTPClientTransport(
       new URL(entry.endpoint),
-      { requestInit: { headers } },
+      {
+        requestInit: { headers },
+        fetch: async (input, init) => {
+          const authHeader = this.callAuthStorage.getStore();
+          if (!authHeader) return fetch(input, init);
+          const mergedHeaders = new Headers(init?.headers);
+          mergedHeaders.set('Authorization', authHeader);
+          return fetch(input, { ...init, headers: mergedHeaders });
+        },
+      },
     );
 
     await withTimeout(
@@ -152,6 +181,14 @@ export class McpToolConnectorService implements IToolProvider {
     }
   }
 
+  runWithAuth<T>(
+    authHeader: string | undefined,
+    fn: () => Promise<T>,
+  ): Promise<T> {
+    if (!authHeader) return fn();
+    return this.callAuthStorage.run(authHeader, fn);
+  }
+
   private async getCachedList<T>(
     provider: string,
     cacheMap: Map<string, CacheEntry<T>>,
@@ -167,9 +204,12 @@ export class McpToolConnectorService implements IToolProvider {
     const existing = this.inFlightLists.get(inFlightKey) as Promise<T[]> | undefined;
     if (existing) return existing;
 
+    const authHeader = this.callAuthStorage.getStore();
     const fetchPromise = (async () => {
       try {
-        const data = await this.withReconnect(provider, undefined, fetchFn, 3, signal);
+        const data = await this.callAuthStorage.run(authHeader, () =>
+          this.withReconnect(provider, undefined, fetchFn, 3, signal),
+        );
         cacheMap.set(provider, { data, fetchedAt: Date.now() });
         return data;
       } finally {
@@ -281,20 +321,22 @@ export class McpToolConnectorService implements IToolProvider {
       );
     }
 
-    return this.withReconnect(
-      provider,
-      ownerId,
-      async (client) => {
-        const raw = await client.callTool(
-          { name: dto.name, arguments: dto.args },
-          undefined,
-          { signal: effectiveSignal },
-        );
-        const result = raw as CallToolResponseDto;
-        return this.scrubToolResult(result);
-      },
-      3,
-      effectiveSignal,
+    return this.callAuthStorage.run(context?.authHeader, () =>
+      this.withReconnect(
+        provider,
+        ownerId,
+        async (client) => {
+          const raw = await client.callTool(
+            { name: dto.name, arguments: dto.args },
+            undefined,
+            { signal: effectiveSignal },
+          );
+          const result = raw as CallToolResponseDto;
+          return this.scrubToolResult(result);
+        },
+        3,
+        effectiveSignal,
+      ),
     );
   }
 
@@ -399,6 +441,12 @@ export class McpToolConnectorService implements IToolProvider {
         }
 
         const message = error instanceof Error ? error.message : String(error);
+        if (isNonRetryableAuthError(error)) {
+          this.logger.warn(
+            `MCP auth/permission rejected for "${provider}" (${message}) — skipping retries.`,
+          );
+          throw error;
+        }
         if (attempt < maxRetries) {
           const backoff = Math.min(1000 * Math.pow(2, attempt - 1), 4000);
           this.logger.warn(

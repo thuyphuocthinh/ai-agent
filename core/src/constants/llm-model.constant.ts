@@ -89,6 +89,22 @@ export const LLM_MODEL_REGISTRY: Record<string, LlmModelRegistryEntry> = {
     pricePerMillionOutputTokens: 15,
     contextWindowTokens: 200_000,
   },
+  'claude-haiku-4-5': {
+    strategyId: 'anthropic',
+    model: 'claude-haiku-4-5-20251001',
+    label: 'Claude Haiku 4.5',
+    pricePerMillionInputTokens: 1,
+    pricePerMillionOutputTokens: 5,
+    contextWindowTokens: 200_000,
+  },
+  'claude-sonnet-4-5': {
+    strategyId: 'anthropic',
+    model: 'claude-sonnet-4-5-20250929',
+    label: 'Claude Sonnet 4.5',
+    pricePerMillionInputTokens: 3,
+    pricePerMillionOutputTokens: 15,
+    contextWindowTokens: 200_000,
+  },
   'deepseek-chat': {
     strategyId: 'deepseek',
     model: 'deepseek-chat',

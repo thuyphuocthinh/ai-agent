@@ -53,6 +53,19 @@ export interface IChatSessionManager {
   updateTitle?(sessionId: string, title: string): Promise<void>;
 }
 
+export type RuntimeAttributeValue = string | number | boolean;
+
+export interface RuntimeContextOptions {
+  /** Optional IANA timezone for local clock resolution (e.g. 'Asia/Ho_Chi_Minh'). */
+  timezone?: string;
+  /** Optional BCP 47 locale tag (e.g. 'vi-VN', 'en-US'). */
+  locale?: string;
+  /** Optional system-level instructions supplied by a trusted caller. */
+  systemInstructions?: string;
+  /** Generic caller-supplied attributes (e.g. currency, channel, tier, workspaceRole). */
+  attributes?: Record<string, RuntimeAttributeValue>;
+}
+
 /**
  * Tùy chọn đầu vào cho tác vụ chat của người dùng.
  * Hỗ trợ cả text prompt lẫn tài liệu hình ảnh (imageUrl / imageBase64).
@@ -66,4 +79,9 @@ export interface ChatInputOptions {
   images?: string[];
   channelType?: string;
   sessionType?: string;
+  authHeader?: string;
+  allowedProviders?: string[];
+  runtimeContext?: RuntimeContextOptions;
+  model?: string;
+  enableCriticReflection?: boolean;
 }

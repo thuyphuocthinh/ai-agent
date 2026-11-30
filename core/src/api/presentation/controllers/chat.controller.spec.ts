@@ -22,6 +22,7 @@ const finishedTurn = (chunks: UIMessageChunk[]): TurnStream => ({
 describe('ChatController', () => {
   const service = {
     chat: jest.fn(),
+    stopTurn: jest.fn(),
     approve: jest.fn(),
     history: jest.fn(),
     listConversations: jest.fn(),
@@ -270,6 +271,44 @@ describe('ChatController', () => {
       const response = await fetch(`${base}/api/stream`);
       expect(response.status).toBe(400);
       expect(service.reconnectStream).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('POST /api/stop', () => {
+    it('delegates valid stop requests to chatService.stopTurn', async () => {
+      const messageId = '018f4a12-873b-7a32-9cb1-3a0e1b234567';
+      service.stopTurn.mockResolvedValue({
+        stopped: true,
+        sessionId: SESSION,
+        messageId,
+      });
+
+      const response = await post('/api/stop', {
+        sessionId: SESSION,
+        messageId,
+      });
+      const body = (await response.json()) as {
+        stopped: boolean;
+        sessionId: string;
+        messageId: string;
+      };
+
+      expect(response.status).toBe(200);
+      expect(body).toEqual({
+        stopped: true,
+        sessionId: SESSION,
+        messageId,
+      });
+      expect(service.stopTurn).toHaveBeenCalledWith(SESSION, messageId);
+    });
+
+    it('rejects invalid UUID sessionId on stop with 400', async () => {
+      const response = await post('/api/stop', {
+        sessionId: 'bad-uuid',
+        messageId: 'msg-1',
+      });
+      expect(response.status).toBe(400);
+      expect(service.stopTurn).not.toHaveBeenCalled();
     });
   });
 });
