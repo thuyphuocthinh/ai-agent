@@ -44,6 +44,10 @@ import {
   buildSupervisorPolicyGuidance,
   formatAgentList,
 } from './utils/supervisor-guidance-prompt.util';
+import {
+  buildSupervisorPlanningSystemInstruction,
+  loadSupervisorPlanningSkill,
+} from './utils/supervisor-planning-skill.util';
 import { checkQuantity, QuantityCheckResult } from '../loop/guards/quantity-check.util';
 import { describeExternalServiceError } from '../loop/utils/external-service-error.util';
 import { withLlmRetry } from '../loop/utils/with-llm-retry.util';
@@ -247,6 +251,14 @@ export class SupervisorService {
       this.logger.log(
         `plan() model=${model} agents=${agents.length} historyTurns=${history.length} prompt=${fullPrompt}`,
       );
+      const planningSkill = loadSupervisorPlanningSkill(this.logger);
+      const systemInstruction = buildSupervisorPlanningSystemInstruction({
+        corePrompt: SUPERVISOR_PLANNING_PROMPT,
+        planningSkill,
+        policyGuidance,
+        runtimePrompt,
+        agentListText,
+      });
       const plan = await this.callLlm(
         strategy.id,
         'plan()',
@@ -254,7 +266,7 @@ export class SupervisorService {
         (attemptSignal) =>
           strategy.generateStructured<SupervisorPlanDto>({
             model,
-            systemInstruction: `${SUPERVISOR_PLANNING_PROMPT}${policyGuidance}${runtimePrompt}\n${agentListText}`,
+            systemInstruction,
             prompt: fullPrompt,
             schema: planSchema,
             signal: attemptSignal,
@@ -266,7 +278,7 @@ export class SupervisorService {
       return await this.resolveAmbiguousPlan(
         plan,
         fullPrompt,
-        agentListText,
+        systemInstruction,
         planSchema,
         shown,
         prompt,
@@ -305,7 +317,7 @@ export class SupervisorService {
   private async resolveAmbiguousPlan(
     plan: SupervisorPlanDto,
     fullPrompt: string,
-    agentListText: string,
+    systemInstruction: string,
     planSchema: Record<string, unknown>,
     shown: AvailableAgentDto[],
     prompt: string,
@@ -326,7 +338,7 @@ export class SupervisorService {
         return this.escalateIfAmbiguous(
           plan,
           fullPrompt,
-          agentListText,
+          systemInstruction,
           planSchema,
           shown,
           prompt,
@@ -405,7 +417,7 @@ export class SupervisorService {
   private async escalateIfAmbiguous(
     plan: SupervisorPlanDto,
     fullPrompt: string,
-    agentListText: string,
+    systemInstruction: string,
     schema: Record<string, unknown>,
     shown: AvailableAgentDto[],
     prompt: string,
@@ -423,7 +435,7 @@ export class SupervisorService {
         (attemptSignal) =>
           strategy.generateStructured<SupervisorPlanDto>({
             model,
-            systemInstruction: `${SUPERVISOR_PLANNING_PROMPT}\n${agentListText}`,
+            systemInstruction,
             prompt: fullPrompt,
             schema,
             signal: attemptSignal,

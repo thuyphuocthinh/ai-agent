@@ -51,3 +51,32 @@ describe('Supervisor persona (AC-4)', () => {
     );
   });
 });
+
+describe('Supervisor plan rationale', () => {
+  it.each([
+    ['SUPERVISOR_PLAN_SCHEMA', SUPERVISOR_PLAN_SCHEMA],
+    ['SUPERVISOR_PLAN_SCHEMA_NO_ANSWER', SUPERVISOR_PLAN_SCHEMA_NO_ANSWER],
+  ])(
+    '%s requires a string rationale placed before action and steps',
+    (_name, schema) => {
+      const keys = Object.keys(schema.properties);
+
+      expect(schema.properties.rationale).toBeDefined();
+      expect(schema.properties.rationale.type).toBe('string');
+      expect(schema.required).toEqual(['rationale', 'action']);
+      expect(keys.indexOf('rationale')).toBe(0);
+      expect(keys.indexOf('action')).toBeGreaterThan(keys.indexOf('rationale'));
+      expect(keys.indexOf('steps')).toBeGreaterThan(keys.indexOf('rationale'));
+    },
+  );
+
+  it('keeps rationale non-nullable string under OpenAI strict mode', () => {
+    const strict = toOpenAiStrictSchema(SUPERVISOR_PLAN_SCHEMA) as {
+      required: string[];
+      properties: { rationale: { type: unknown } };
+    };
+
+    expect(strict.required).toContain('rationale');
+    expect(strict.properties.rationale.type).toBe('string');
+  });
+});

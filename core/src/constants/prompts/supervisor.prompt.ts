@@ -36,6 +36,10 @@ export const ROUNDS_SECTION_FOOTER =
 export const NO_AGENT_CONNECTED_TEXT =
   '(Người dùng chưa kết nối agent nào — nếu câu hỏi cần dữ liệu, trả lời "respond" và nhắc user vào Settings để kết nối.)';
 
+// Tiêu đề danh sách agent khả dụng ghép ở cuối system instruction của plan().
+export const AVAILABLE_AGENTS_SECTION_HEADER =
+  'Danh sách agent khả dụng cho user này (dưới dạng "provider_id (label): mô tả"):';
+
 // Policy Guard của Supervisor: câu trả lời trực tiếp khi chặn yêu cầu (không phân công agent).
 export const DEFAULT_INGRESS_RULE_ID = 'SEC-DEVOPS-002';
 export const DEFAULT_POLICY_RULE_ID = 'ENTERPRISE_POLICY';

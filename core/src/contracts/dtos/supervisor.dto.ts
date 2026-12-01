@@ -30,6 +30,7 @@ export class DelegationDto {
 // Plan-and-Execute (xem accuracy.md) — thay cho SupervisorDecisionDto cũ.
 // "steps" là TOÀN BỘ các bước CÒN LẠI, đúng thứ tự — không chỉ 1 round/lần.
 export class SupervisorPlanDto {
+  rationale?: string;
   action: 'respond' | 'plan';
   answer?: string;
   rememberFact?: string;
