@@ -51,6 +51,20 @@ export interface EngineRoutingContext {
   metadata?: Record<string, unknown>;
 }
 
+export interface EngineRoutingDecision {
+  mode: EExecutionEngineMode | string;
+  reason: string;
+  engineId?: string;
+  workflowId?: string;
+  metadata?: Record<string, unknown>;
+}
+
+export interface EngineExecutionMetadata {
+  forcedMode?: string;
+  routingDecision?: EngineRoutingDecision;
+  [key: string]: unknown;
+}
+
 export interface EngineExecutionContext {
   data: IProcessAiTriggerJobData;
   replyMessageId: string;
@@ -60,14 +74,7 @@ export interface EngineExecutionContext {
   contextSummary?: string;
   signal?: AbortSignal;
   workflowConfig?: AgentWorkflowConfig;
-  metadata?: Record<string, unknown>;
-}
-
-export interface EngineRoutingDecision {
-  mode: EExecutionEngineMode | string;
-  reason: string;
-  engineId?: string;
-  metadata?: Record<string, unknown>;
+  metadata?: EngineExecutionMetadata;
 }
 
 export interface IExecutionEngine {

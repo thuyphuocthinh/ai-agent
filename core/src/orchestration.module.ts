@@ -66,6 +66,8 @@ import { DeterministicEngine } from './engine/orchestrator/engines/deterministic
 import { AutonomousEngine } from './engine/orchestrator/engines/autonomous.engine';
 import { SubAgentSpawnerService } from './engine/orchestrator/engines/sub-agent-spawner.service';
 import { SmartExecutionRouter } from './engine/orchestrator/engines/smart-execution-router.service';
+import { DecisionModelService } from './engine/orchestrator/engines/decision-model.service';
+import { DECISION_CLASSIFIER } from './contracts/engine/decision-classifier.interface';
 import {
   EXECUTION_ENGINE_REGISTRY,
   EXECUTION_ROUTER,
@@ -229,6 +231,8 @@ import { SecurityModule } from './security';
         AutonomousEngine,
       ],
     },
+    DecisionModelService,
+    { provide: DECISION_CLASSIFIER, useExisting: DecisionModelService },
     SmartExecutionRouter,
     { provide: EXECUTION_ROUTER, useExisting: SmartExecutionRouter },
     PrismaWorkflowStore,

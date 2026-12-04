@@ -64,7 +64,10 @@ export class MetricsRegistryService {
       | 'approval_required'
       | 'clarification_required'
       | 'model_escalation'
-      | 'parallel_fanout_completed',
+      | 'parallel_fanout_completed'
+      | 'decision_workflow_routed'
+      | 'decision_supervisor_routed'
+      | 'decision_fallback',
   ): void {
     this.behaviorSignalCounter.inc({ type });
   }

@@ -1,4 +1,13 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
+import { readDecisionRouterConfig } from '../../../common/decision-router.config';
+import {
+  DECISION_CLASSIFIER,
+  IDecisionClassifier,
+} from '../../../contracts/engine/decision-classifier.interface';
+import {
+  IWorkflowRegistry,
+  WORKFLOW_REGISTRY,
+} from '../../../contracts/engine/agent-workflow.types';
 import {
   EExecutionEngineMode,
   EForcedExecutionMode,
@@ -42,17 +51,25 @@ export class SmartExecutionRouter implements IExecutionRouter {
   constructor(
     @Inject(EXECUTION_ENGINE_REGISTRY)
     private readonly registry: IExecutionEngineRegistry,
+    @Optional()
+    @Inject(DECISION_CLASSIFIER)
+    private readonly decisionClassifier?: IDecisionClassifier,
+    @Optional()
+    @Inject(WORKFLOW_REGISTRY)
+    private readonly workflowRegistry?: IWorkflowRegistry,
   ) {}
 
-  route(context: EngineRoutingContext): EngineRoutingDecision {
-    const decision = this.decide(context);
+  async route(context: EngineRoutingContext): Promise<EngineRoutingDecision> {
+    const decision = await this.decide(context);
     this.logger.log(
       `[Router] turn=${context.messageId ?? '-'} mode=${decision.mode} reason="${decision.reason}"`,
     );
     return decision;
   }
 
-  private decide(context: EngineRoutingContext): EngineRoutingDecision {
+  private async decide(
+    context: EngineRoutingContext,
+  ): Promise<EngineRoutingDecision> {
     // 1. Cưỡng bức qua forcedMode
     const forced = this.routeForced(context);
     if (forced) return forced;
@@ -60,9 +77,9 @@ export class SmartExecutionRouter implements IExecutionRouter {
     // 2. Kịch bản định sẵn tường minh (workflowId hoặc metadata đồ thị/pipeline/fanout)
     const isDeterministic = Boolean(
       context.workflowId ||
-      context.metadata?.graph ||
-      context.metadata?.pipeline ||
-      context.metadata?.fanout,
+        context.metadata?.graph ||
+        context.metadata?.pipeline ||
+        context.metadata?.fanout,
     );
     if (isDeterministic) {
       return this.engineDecision(
@@ -71,11 +88,65 @@ export class SmartExecutionRouter implements IExecutionRouter {
       );
     }
 
-    // 3. Mặc định: Autonomous Engine tiếp nhận toàn bộ hội thoại mở tự do
+    // 3. Decision Model (khi bật feature flag, có fallback an toàn về Autonomous)
+    const classified = await this.routeByDecisionModel(context);
+    if (classified) return classified;
+
+    // 4. Mặc định: Autonomous Engine tiếp nhận toàn bộ hội thoại mở tự do
     return this.engineDecision(
       EExecutionEngineMode.AUTONOMOUS,
       'Hội thoại mở tự do: Điều phối qua Autonomous Engine',
     );
+  }
+
+  private async routeByDecisionModel(
+    context: EngineRoutingContext,
+  ): Promise<EngineRoutingDecision | undefined> {
+    if (!this.decisionClassifier) return undefined;
+
+    const config = readDecisionRouterConfig();
+    if (!config.enabled) return undefined;
+
+    const workflows = this.workflowRegistry?.list() ?? [];
+    const agents = context.availableAgents ?? [];
+    const result = await this.decisionClassifier.classify({
+      prompt: context.prompt,
+      history: context.history,
+      workflows,
+      agents,
+    });
+    if (!result) return undefined;
+
+    if (config.shadowMode) {
+      this.logger.log(
+        `[Router][Shadow] target=${result.target} workflowId=${result.workflowId ?? '-'} confidence=${result.confidence.toFixed(2)}`,
+      );
+      return undefined;
+    }
+
+    const reason = `Decision Model: ${result.reason}`;
+    if (result.target === 'workflow' && result.workflowId) {
+      return {
+        ...this.engineDecision(EExecutionEngineMode.DETERMINISTIC, reason),
+        workflowId: result.workflowId,
+        metadata: { decisionConfidence: result.confidence },
+      };
+    }
+
+    if (result.target === 'dynamic_supervisor') {
+      return {
+        ...this.engineDecision(
+          EExecutionEngineMode.DYNAMIC_SUPERVISOR,
+          reason,
+        ),
+        metadata: { decisionConfidence: result.confidence },
+      };
+    }
+
+    return {
+      ...this.engineDecision(EExecutionEngineMode.SINGLE_AGENT, reason),
+      metadata: { decisionConfidence: result.confidence },
+    };
   }
 
   private routeForced(

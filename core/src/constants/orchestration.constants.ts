@@ -4,6 +4,10 @@ export const ORCHESTRATION_CONSTANTS = {
   DEFAULT_REACT_MODEL: 'gpt-4o-mini',
   SUPERVISOR_MODEL: 'gpt-4o-mini',
   DEFAULT_VISION_MODEL: 'gemini-2.0-flash',
+  DECISION_ROUTER_MODEL: 'gemini-2.0-flash',
+  DECISION_ROUTER_TIMEOUT_MS: 800,
+  DECISION_WORKFLOW_THRESHOLD: 0.8,
+  DECISION_SUPERVISOR_THRESHOLD: 0.75,
   MAX_REACT_STEPS: 8,
   // accuracy_problem.md — ĐÃ TÁCH khỏi ý nghĩa gốc "tổng ngân sách vòng lặp".
   // Giờ CHỈ đếm số lần "KHÔNG TIẾN TRIỂN" trong continueRounds() (guardrail

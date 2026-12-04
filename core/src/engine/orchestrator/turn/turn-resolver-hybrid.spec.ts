@@ -9,7 +9,12 @@ import { CheckpointPauseService } from '../../hitl/checkpoint-pause.service';
 import { MetricsRegistryService } from '../../../infrastructure/resilience/metrics-registry.service';
 import { MemoryManagerService } from '../../../memory/memory-manager.service';
 import { ApprovalContinuationPlannerService } from '../../hitl/approval-continuation-planner.service';
+import { DeterministicEngine } from '../engines/deterministic.engine';
+import { DeterministicSingleRunner } from '../engines/deterministic/deterministic-single.runner';
+import { DeterministicSequenceRunner } from '../engines/deterministic/deterministic-sequence.runner';
+import { DeterministicParallelRunner } from '../engines/deterministic/deterministic-parallel.runner';
 import {
+  DECISION_CLASSIFIER,
   EExecutionEngineMode,
   EForcedExecutionMode,
   EXECUTION_ENGINE_REGISTRY,
@@ -17,6 +22,7 @@ import {
   MESSAGE_SINK,
   STREAM_SINK,
   TOOL_PROVIDER,
+  WORKFLOW_REGISTRY,
 } from '../../../contracts';
 import { IProcessAiTriggerJobData } from '@agent/core/infrastructure/queue';
 import { ApprovalRequiredError } from '../../loop/errors/approval-required.error';
@@ -223,5 +229,224 @@ describe('TurnResolverService — Adaptive Autonomous Multi-Agent (AC-1 & AC-2)'
       EExecutionEngineMode.AUTONOMOUS,
     );
     expect(result.content).toBe('Đang chờ phê duyệt lệnh ghi');
+  });
+});
+
+describe('TurnResolverService — End-to-End Decision Model Routing (AC-11, AC-13 & Fixed AC-7)', () => {
+  let prevEnabled: string | undefined;
+  let prevShadow: string | undefined;
+  let mockClassifier: { classify: jest.Mock };
+  let mockReactLoop: { run: jest.Mock };
+  let mockSupervisor: {
+    getAvailableAgents: jest.Mock;
+    plan: jest.Mock;
+    evaluate: jest.Mock;
+    synthesize: jest.Mock;
+  };
+  let mockSingleRunner: { run: jest.Mock };
+  let service: TurnResolverService;
+
+  const ecomTrigger: IProcessAiTriggerJobData = {
+    messageId: 'ecom-msg-1',
+    channelId: 'ecom-chan-1',
+    userId: 'ecom-user-1',
+    sessionType: 'web',
+  };
+
+  beforeEach(async () => {
+    prevEnabled = process.env.DECISION_ROUTER_ENABLED;
+    prevShadow = process.env.DECISION_ROUTER_SHADOW;
+    process.env.DECISION_ROUTER_ENABLED = 'true';
+    delete process.env.DECISION_ROUTER_SHADOW;
+
+    mockClassifier = { classify: jest.fn() };
+    mockReactLoop = {
+      run: jest.fn().mockResolvedValue({
+        answer: 'Phản hồi từ Frontline ReAct',
+        toolCalls: [],
+      }),
+    };
+    mockSupervisor = {
+      getAvailableAgents: jest.fn().mockResolvedValue([
+        {
+          provider: 'ecom_ops_orders',
+          label: 'Orders',
+          description: 'Orders',
+        },
+        {
+          provider: 'ecom_ops_inventory',
+          label: 'Inventory',
+          description: 'Inventory',
+        },
+      ]),
+      plan: jest.fn().mockResolvedValue({
+        action: 'respond',
+        answer: 'Phản hồi từ Supervisor Planning',
+      }),
+      evaluate: jest.fn(),
+      synthesize: jest.fn(),
+    };
+    mockSingleRunner = {
+      run: jest.fn().mockResolvedValue({
+        content: 'Đã thực thi Fixed Workflow order-refund',
+        toolCalls: [],
+        steps: [],
+      }),
+    };
+
+    const workflowConfig = {
+      id: 'order-refund',
+      name: 'Order Refund',
+      description: 'Hoàn tiền đơn hàng E-commerce',
+      systemPrompt: 'Xử lý hoàn tiền',
+      tools: ['refund_order'],
+    };
+    const mockWorkflowRegistry = {
+      list: jest.fn().mockReturnValue([
+        {
+          id: workflowConfig.id,
+          name: workflowConfig.name,
+          description: workflowConfig.description,
+        },
+      ]),
+      get: jest.fn((id: string) =>
+        id === 'order-refund' ? workflowConfig : undefined,
+      ),
+      has: jest.fn((id: string) => id === 'order-refund'),
+      register: jest.fn(),
+    };
+
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [
+        TurnResolverService,
+        DeterministicEngine,
+        AutonomousEngine,
+        SmartExecutionRouter,
+        {
+          provide: EXECUTION_ENGINE_REGISTRY,
+          useFactory: (
+            deterministic: DeterministicEngine,
+            autonomous: AutonomousEngine,
+          ) => {
+            const registry = new ExecutionEngineRegistryService();
+            registry.register(deterministic);
+            registry.register(autonomous);
+            return registry;
+          },
+          inject: [DeterministicEngine, AutonomousEngine],
+        },
+        { provide: EXECUTION_ROUTER, useExisting: SmartExecutionRouter },
+        { provide: DECISION_CLASSIFIER, useValue: mockClassifier },
+        { provide: WORKFLOW_REGISTRY, useValue: mockWorkflowRegistry },
+        { provide: DeterministicSingleRunner, useValue: mockSingleRunner },
+        {
+          provide: DeterministicSequenceRunner,
+          useValue: { run: jest.fn() },
+        },
+        {
+          provide: DeterministicParallelRunner,
+          useValue: { run: jest.fn() },
+        },
+        {
+          provide: MESSAGE_SINK,
+          useValue: {
+            getMessageText: jest
+              .fn()
+              .mockResolvedValue('Tôi muốn hoàn tiền đơn hàng #E-501'),
+            getRecentHistory: jest.fn().mockResolvedValue([]),
+          },
+        },
+        {
+          provide: STREAM_SINK,
+          useValue: {
+            publishStep: jest.fn().mockResolvedValue(undefined),
+            publishFinalAnswer: jest.fn().mockResolvedValue(undefined),
+            emitStep: jest.fn().mockResolvedValue(undefined),
+          },
+        },
+        { provide: ReactLoopService, useValue: mockReactLoop },
+        { provide: SupervisorService, useValue: mockSupervisor },
+        {
+          provide: AgentCancellationService,
+          useValue: { isCancelled: jest.fn().mockResolvedValue(false) },
+        },
+        {
+          provide: CheckpointPauseService,
+          useValue: {
+            pauseForApproval: jest.fn(),
+            pauseForClarification: jest.fn(),
+          },
+        },
+        {
+          provide: MetricsRegistryService,
+          useValue: { incrementBehaviorSignal: jest.fn() },
+        },
+        {
+          provide: MemoryManagerService,
+          useValue: {
+            buildBudget: jest.fn().mockReturnValue({
+              historyCharBudget: 2000,
+              toolResultCharBudget: 4000,
+            }),
+          },
+        },
+        { provide: TOOL_PROVIDER, useValue: { callTool: jest.fn() } },
+      ],
+    }).compile();
+
+    service = module.get<TurnResolverService>(TurnResolverService);
+  });
+
+  afterEach(() => {
+    if (prevEnabled === undefined) delete process.env.DECISION_ROUTER_ENABLED;
+    else process.env.DECISION_ROUTER_ENABLED = prevEnabled;
+    if (prevShadow === undefined) delete process.env.DECISION_ROUTER_SHADOW;
+    else process.env.DECISION_ROUTER_SHADOW = prevShadow;
+  });
+
+  it('tự chạy DeterministicEngine với Fixed Workflow khi Ecom không truyền workflowId và Decision Model chọn "workflow"', async () => {
+    mockClassifier.classify.mockResolvedValueOnce({
+      target: 'workflow',
+      workflowId: 'order-refund',
+      confidence: 0.94,
+      reason: 'Khớp quy trình hoàn tiền',
+    });
+
+    const result = await service.resolveAnswer(ecomTrigger, 'reply-ecom-1');
+
+    expect(mockSingleRunner.run).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'order-refund' }),
+      expect.objectContaining({
+        data: expect.objectContaining({ workflowId: 'order-refund' }),
+      }),
+    );
+    expect(result.routing).toEqual({ mode: EExecutionEngineMode.DETERMINISTIC });
+    expect(result.content).toBe('Đã thực thi Fixed Workflow order-refund');
+  });
+
+  it('tự kích hoạt Supervisor Planning dù prompt ngắn khi Decision Model chọn "dynamic_supervisor"', async () => {
+    mockClassifier.classify.mockResolvedValueOnce({
+      target: 'dynamic_supervisor',
+      confidence: 0.88,
+      reason: 'Cần phối hợp Orders + Inventory',
+    });
+
+    const result = await service.resolveAnswer(ecomTrigger, 'reply-ecom-2');
+
+    expect(mockSupervisor.plan).toHaveBeenCalledTimes(1);
+    expect(mockReactLoop.run).not.toHaveBeenCalled();
+    expect(result.routing).toEqual({ mode: EExecutionEngineMode.AUTONOMOUS });
+    expect(result.content).toBe('Phản hồi từ Supervisor Planning');
+  });
+
+  it('fail-open về Frontline ReAct khi Decision Model trả undefined', async () => {
+    mockClassifier.classify.mockResolvedValueOnce(undefined);
+
+    const result = await service.resolveAnswer(ecomTrigger, 'reply-ecom-3');
+
+    expect(mockReactLoop.run).toHaveBeenCalledTimes(1);
+    expect(mockSupervisor.plan).not.toHaveBeenCalled();
+    expect(result.routing).toEqual({ mode: EExecutionEngineMode.AUTONOMOUS });
+    expect(result.content).toBe('Phản hồi từ Frontline ReAct');
   });
 });

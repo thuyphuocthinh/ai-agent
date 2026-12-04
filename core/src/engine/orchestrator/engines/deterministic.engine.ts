@@ -93,15 +93,19 @@ export class DeterministicEngine implements IExecutionEngine {
     const { data, replyMessageId, signal } = context;
     await assertNotCancelled(this.cancellation, replyMessageId, signal);
 
-    // 1. Chạy Fixed Workflow khi có workflowId
-    const workflowId = data.workflowId;
+    // 1. Chạy Fixed Workflow khi có workflowId tường minh hoặc từ Decision Model
+    const workflowId =
+      data.workflowId ?? context.metadata?.routingDecision?.workflowId;
     if (workflowId && this.workflowRegistry) {
       const workflow = this.workflowRegistry.get(workflowId);
       if (workflow) {
         this.logger.log(
           `[DeterministicEngine] Chạy fixed workflow "${workflowId}" (${workflow.name}) cho turn ${replyMessageId}`,
         );
-        return this.singleRunner.run(workflow, context);
+        const runContext = data.workflowId
+          ? context
+          : { ...context, data: { ...data, workflowId } };
+        return this.singleRunner.run(workflow, runContext);
       }
     }
 

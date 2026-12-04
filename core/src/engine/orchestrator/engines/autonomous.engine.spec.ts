@@ -12,7 +12,9 @@ import {
 import { AnswerResult } from '../../../contracts/engine/orchestration-answer.types';
 import { SupervisorService } from '../../supervisor/supervisor.service';
 import { AvailableAgentDto } from '../../../contracts/dtos/supervisor.dto';
+import { MemoryManagerService } from '../../../memory/memory-manager.service';
 import { EMessageRole, ORCHESTRATION_CONSTANTS } from '../../../constants';
+import { IStreamSink } from '../../../contracts';
 
 describe('AutonomousEngine', () => {
   let engine: AutonomousEngine;
@@ -313,5 +315,145 @@ describe('AutonomousEngine', () => {
         undefined,
       );
     });
+  });
+});
+
+describe('AutonomousEngine — routingDecision sub-mode (AC-13)', () => {
+  const twoAgents: AvailableAgentDto[] = [
+    { provider: 'ecom_ops_orders', label: 'Orders', description: 'Orders DB' },
+    { provider: 'ecom_ops_inventory', label: 'Inventory', description: 'Stock DB' },
+  ];
+
+  const baseCtx: EngineExecutionContext = {
+    data: {
+      userId: 'user-1',
+      channelId: 'chan-1',
+      conversationId: 'conv-1',
+      messageId: 'msg-in-1',
+      sessionType: 'web',
+    },
+    replyMessageId: 'reply-ac13',
+    prompt: 'Đối soát tồn kho với đơn hàng',
+    agents: twoAgents,
+    history: [],
+  };
+
+  function createFullEngine() {
+    const reactLoop = {
+      run: jest.fn().mockResolvedValue({
+        answer: 'Frontline ReAct response',
+        toolCalls: [],
+      }),
+    };
+    const cancellation = { isCancelled: jest.fn().mockResolvedValue(false) };
+    const checkpointPause = {
+      pauseForApproval: jest.fn(),
+      pauseForClarification: jest.fn(),
+    };
+    const metrics = { incrementBehaviorSignal: jest.fn() };
+    const supervisor = {
+      plan: jest.fn().mockResolvedValue({
+        action: 'respond',
+        answer: 'Supervisor response',
+      }),
+      evaluate: jest.fn(),
+      synthesize: jest.fn(),
+    };
+    const streamSink = {
+      publishStep: jest.fn().mockResolvedValue(undefined),
+      publishFinalAnswer: jest.fn().mockResolvedValue(undefined),
+      emitStep: jest.fn().mockResolvedValue(undefined),
+    } as unknown as IStreamSink;
+    const memoryManager = {
+      buildBudget: jest.fn().mockReturnValue({
+        historyCharBudget: 2000,
+        toolResultCharBudget: 4000,
+      }),
+      getMemories: jest.fn().mockResolvedValue([]),
+    } as unknown as MemoryManagerService;
+
+    const fullEngine = new AutonomousEngine(
+      reactLoop as never,
+      cancellation as never,
+      checkpointPause as never,
+      metrics as never,
+      undefined,
+      supervisor as never,
+      streamSink,
+      memoryManager,
+    );
+    return { fullEngine, reactLoop, supervisor };
+  }
+
+  it('kích hoạt Supervisor Planning thật khi routingDecision.mode=DYNAMIC_SUPERVISOR dù prompt ngắn và sessionType="web"', async () => {
+    const { fullEngine, supervisor, reactLoop } = createFullEngine();
+
+    const result = await fullEngine.execute({
+      ...baseCtx,
+      metadata: {
+        forcedMode: 'auto',
+        routingDecision: {
+          mode: EExecutionEngineMode.DYNAMIC_SUPERVISOR,
+          engineId: EExecutionEngineMode.AUTONOMOUS,
+          reason: 'Decision Model picked supervisor',
+        },
+      },
+    });
+
+    expect(supervisor.plan).toHaveBeenCalledTimes(1);
+    expect(reactLoop.run).not.toHaveBeenCalled();
+    expect(result.content).toBe('Supervisor response');
+  });
+
+  it('giữ Frontline ReAct khi routingDecision.mode=SINGLE_AGENT dù tổng ký tự vượt ngưỡng > 30.000', async () => {
+    const { fullEngine, supervisor, reactLoop } = createFullEngine();
+
+    const result = await fullEngine.execute({
+      ...baseCtx,
+      prompt: 'a'.repeat(35000),
+      metadata: {
+        forcedMode: 'auto',
+        routingDecision: {
+          mode: EExecutionEngineMode.SINGLE_AGENT,
+          engineId: EExecutionEngineMode.AUTONOMOUS,
+          reason: 'Decision Model picked single',
+        },
+      },
+    });
+
+    expect(supervisor.plan).not.toHaveBeenCalled();
+    expect(reactLoop.run).toHaveBeenCalledTimes(1);
+    expect(result.content).toBe('Frontline ReAct response');
+  });
+
+  it('ưu tiên forcedMode=single và điều kiện agents.length <= 1 hơn routingDecision.mode=DYNAMIC_SUPERVISOR', async () => {
+    const { fullEngine, supervisor, reactLoop } = createFullEngine();
+
+    await fullEngine.execute({
+      ...baseCtx,
+      metadata: {
+        forcedMode: EForcedExecutionMode.SINGLE,
+        routingDecision: {
+          mode: EExecutionEngineMode.DYNAMIC_SUPERVISOR,
+          engineId: EExecutionEngineMode.AUTONOMOUS,
+          reason: 'Decision Model',
+        },
+      },
+    });
+    await fullEngine.execute({
+      ...baseCtx,
+      agents: [twoAgents[0]],
+      metadata: {
+        forcedMode: 'auto',
+        routingDecision: {
+          mode: EExecutionEngineMode.DYNAMIC_SUPERVISOR,
+          engineId: EExecutionEngineMode.AUTONOMOUS,
+          reason: 'Decision Model',
+        },
+      },
+    });
+
+    expect(supervisor.plan).not.toHaveBeenCalled();
+    expect(reactLoop.run).toHaveBeenCalledTimes(2);
   });
 });

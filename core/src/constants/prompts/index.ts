@@ -7,3 +7,4 @@ export * from './hitl.prompt';
 export * from './ocr.prompt';
 export * from './reflection.prompt';
 export * from './compaction.prompt';
+export * from './decision-router.prompt';

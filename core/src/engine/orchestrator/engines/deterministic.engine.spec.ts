@@ -186,6 +186,69 @@ describe('DeterministicEngine', () => {
       expect(result.content).toBe('Hoàn tất kịch bản định sẵn');
     });
 
+    it('1b. Đọc fallback routingDecision.workflowId khi data.workflowId trống (AC-7)', async () => {
+      const context: EngineExecutionContext = {
+        ...baseContext,
+        metadata: {
+          routingDecision: {
+            mode: EExecutionEngineMode.DETERMINISTIC,
+            engineId: EExecutionEngineMode.DETERMINISTIC,
+            workflowId: 'wf-order-cancel',
+            reason: 'Decision Model matched workflow',
+          },
+        },
+      };
+
+      const result = await engine.execute(context);
+
+      expect(mockWorkflowRegistry.get).toHaveBeenCalledWith('wf-order-cancel');
+      expect(mockSingleRunner.run).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'wf-order-cancel' }),
+        expect.objectContaining({
+          data: expect.objectContaining({ workflowId: 'wf-order-cancel' }),
+        }),
+      );
+      expect(result.content).toBe('Hoàn tất kịch bản định sẵn');
+    });
+
+    it('1c. Ưu tiên data.workflowId tường minh hơn routingDecision.workflowId', async () => {
+      const context: EngineExecutionContext = {
+        ...baseContext,
+        data: { ...baseContext.data, workflowId: 'wf-explicit' },
+        metadata: {
+          routingDecision: {
+            mode: EExecutionEngineMode.DETERMINISTIC,
+            engineId: EExecutionEngineMode.DETERMINISTIC,
+            workflowId: 'wf-routed',
+            reason: 'Decision Model',
+          },
+        },
+      };
+
+      await engine.execute(context);
+
+      expect(mockWorkflowRegistry.get).toHaveBeenCalledWith('wf-explicit');
+    });
+
+    it('1d. Ném lỗi rõ ràng khi routingDecision.workflowId không tồn tại trong registry', async () => {
+      (mockWorkflowRegistry.get as jest.Mock).mockReturnValueOnce(undefined);
+      const context: EngineExecutionContext = {
+        ...baseContext,
+        metadata: {
+          routingDecision: {
+            mode: EExecutionEngineMode.DETERMINISTIC,
+            engineId: EExecutionEngineMode.DETERMINISTIC,
+            workflowId: 'wf-unknown',
+            reason: 'Decision Model',
+          },
+        },
+      };
+
+      await expect(engine.execute(context)).rejects.toThrow(
+        'Không tìm thấy cấu hình đồ thị hoặc workflow hợp lệ',
+      );
+    });
+
     it('2. Chạy Sequence DAG khi có metadata.graph với kind=SEQUENCE', async () => {
       const graph: DeterministicGraphDefinition = {
         id: 'graph-seq',

@@ -180,6 +180,14 @@ export class AutonomousEngine implements IExecutionEngine {
       return false;
     }
 
+    const routedMode = context.metadata?.routingDecision?.mode;
+    if (routedMode === EExecutionEngineMode.DYNAMIC_SUPERVISOR) {
+      return true;
+    }
+    if (routedMode === EExecutionEngineMode.SINGLE_AGENT) {
+      return false;
+    }
+
     // Dynamic Context Budget: Tính toán dung lượng ngữ cảnh tổng thể (prompt + history)
     const promptChars = context.prompt?.length ?? 0;
     const historyChars = (context.history ?? []).reduce(

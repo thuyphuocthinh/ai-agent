@@ -10,6 +10,7 @@ export type * from './streaming/turn-stream.interface';
 export type * from './streaming/vercel-stream.interface';
 export * from './engine/agent-workflow.types';
 export * from './engine/execution-engine.interface';
+export * from './engine/decision-classifier.interface';
 export * from './engine/clarification.types';
 export * from './engine/clarification-required.error';
 export * from './tools/tool-compression.types';

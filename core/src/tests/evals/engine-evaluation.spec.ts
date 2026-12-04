@@ -10,6 +10,8 @@ import {
   EngineRoutingContext,
   IExecutionEngine,
 } from '../../contracts/engine/execution-engine.interface';
+import { IDecisionClassifier } from '../../contracts/engine/decision-classifier.interface';
+import { IWorkflowRegistry } from '../../contracts/engine/agent-workflow.types';
 import {
   EPipelineStepType,
   PipelineDefinition,
@@ -85,7 +87,7 @@ describe('AI Agent Pluggable Engines - Production Evaluation Suite', () => {
   // TẦNG 1: ĐỘ CHÍNH XÁC (ROUTING ACCURACY & STATE INTEGRITY)
   // =========================================================================
   describe('1. Evaluation: Routing Accuracy & State Integrity', () => {
-    it('đạt độ chính xác định tuyến >= 95% trên bộ dữ liệu Benchmark thực tế', () => {
+    it('đạt độ chính xác định tuyến >= 95% trên bộ dữ liệu Benchmark thực tế', async () => {
       let correctCount = 0;
       const failures: Array<{ id: string; prompt: string; expected: string; actual: string }> = [];
 
@@ -101,7 +103,7 @@ describe('AI Agent Pluggable Engines - Production Evaluation Suite', () => {
           availableAgents: mockAvailableAgents,
         };
 
-        const decision = router.route(routingContext);
+        const decision = await router.route(routingContext);
         const actualMode = decision.mode;
 
         const expectedMode =
@@ -130,6 +132,84 @@ describe('AI Agent Pluggable Engines - Production Evaluation Suite', () => {
 
       expect(accuracy).toBeGreaterThanOrEqual(95);
       expect(failures).toHaveLength(0);
+    });
+
+    it('E-commerce auto-routing qua Decision Classifier phân luồng đúng Workflow / Supervisor / Frontline', async () => {
+      const prevEnabled = process.env.DECISION_ROUTER_ENABLED;
+      const prevShadow = process.env.DECISION_ROUTER_SHADOW;
+      process.env.DECISION_ROUTER_ENABLED = 'true';
+      delete process.env.DECISION_ROUTER_SHADOW;
+
+      try {
+        const mockClassifier: IDecisionClassifier = {
+          classify: jest.fn(async ({ prompt }) => {
+            if (prompt.includes('hoàn tiền')) {
+              return {
+                target: 'workflow',
+                workflowId: 'ecom-order-refund',
+                confidence: 0.94,
+                reason: 'Khớp quy trình hoàn tiền',
+              };
+            }
+            if (prompt.includes('đối soát')) {
+              return {
+                target: 'dynamic_supervisor',
+                confidence: 0.86,
+                reason: 'Đa hệ thống',
+              };
+            }
+            return {
+              target: 'frontline_react',
+              confidence: 0.9,
+              reason: 'Tra cứu nhanh',
+            };
+          }),
+        };
+        const mockWorkflowRegistry = {
+          list: () => [
+            {
+              id: 'ecom-order-refund',
+              name: 'Order Refund',
+              description: 'Hoàn tiền đơn hàng E-commerce',
+            },
+          ],
+        } as unknown as IWorkflowRegistry;
+
+        const decisionRouter = new SmartExecutionRouter(
+          registry,
+          mockClassifier,
+          mockWorkflowRegistry,
+        );
+
+        const refundDecision = await decisionRouter.route({
+          prompt: 'Khách yêu cầu hoàn tiền đơn #E-901',
+          userId: 'ecom-user',
+          availableAgents: mockAvailableAgents,
+        });
+        expect(refundDecision.engineId).toBe(EExecutionEngineMode.DETERMINISTIC);
+        expect(refundDecision.workflowId).toBe('ecom-order-refund');
+
+        const opsDecision = await decisionRouter.route({
+          prompt: 'Kiểm tra và đối soát tồn kho với đơn hàng tháng này',
+          userId: 'ecom-user',
+          availableAgents: mockAvailableAgents,
+        });
+        expect(opsDecision.mode).toBe(EExecutionEngineMode.DYNAMIC_SUPERVISOR);
+        expect(opsDecision.engineId).toBe(EExecutionEngineMode.AUTONOMOUS);
+
+        const lookupDecision = await decisionRouter.route({
+          prompt: 'Đơn hàng của tôi giao tới đâu rồi?',
+          userId: 'ecom-user',
+          availableAgents: mockAvailableAgents,
+        });
+        expect(lookupDecision.mode).toBe(EExecutionEngineMode.SINGLE_AGENT);
+        expect(lookupDecision.engineId).toBe(EExecutionEngineMode.AUTONOMOUS);
+      } finally {
+        if (prevEnabled === undefined) delete process.env.DECISION_ROUTER_ENABLED;
+        else process.env.DECISION_ROUTER_ENABLED = prevEnabled;
+        if (prevShadow === undefined) delete process.env.DECISION_ROUTER_SHADOW;
+        else process.env.DECISION_ROUTER_SHADOW = prevShadow;
+      }
     });
 
     it('bảo toàn tính toàn vẹn dữ liệu (State Fidelity) qua các Step trong Pipeline', async () => {
