@@ -202,6 +202,7 @@ export class ReactLoopService {
             dto.prompt,
             signal,
             dto.workspaceId,
+            dto.userId,
           ),
           this.buildSystemInstruction(
             primaryProvider,
@@ -322,6 +323,7 @@ export class ReactLoopService {
     prompt: string,
     signal?: AbortSignal,
     workspaceId?: string,
+    ownerId?: string,
   ): Promise<{
     mcpTools: McpToolDto[];
     toolToProviderMap: Map<string, string>;
@@ -331,6 +333,7 @@ export class ReactLoopService {
       prompt,
       signal,
       workspaceId,
+      ownerId,
     );
     if (providers.includes(NATIVE_TOOL_PROVIDER)) return loaded;
 
@@ -340,6 +343,7 @@ export class ReactLoopService {
         prompt,
         signal,
         workspaceId,
+        ownerId,
       );
       const taken = new Set(loaded.mcpTools.map((t) => t.name));
       for (const tool of nativeTools ?? []) {
@@ -453,6 +457,7 @@ export class ReactLoopService {
     prompt: string,
     signal?: AbortSignal,
     workspaceId?: string,
+    ownerId?: string,
   ): Promise<{
     mcpTools: McpToolDto[];
     toolToProviderMap: Map<string, string>;
@@ -464,6 +469,7 @@ export class ReactLoopService {
         prompt,
         signal,
         workspaceId,
+        ownerId,
       );
       tools.forEach((t) => toolToProviderMap.set(t.name, providers[0]));
       return { mcpTools: tools, toolToProviderMap };
@@ -471,7 +477,7 @@ export class ReactLoopService {
 
     const results = await Promise.allSettled(
       providers.map((p) =>
-        this.toolProvider.getTools(p, prompt, signal, workspaceId),
+        this.toolProvider.getTools(p, prompt, signal, workspaceId, ownerId),
       ),
     );
 

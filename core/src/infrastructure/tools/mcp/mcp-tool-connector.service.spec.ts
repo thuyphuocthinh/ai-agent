@@ -4,6 +4,8 @@ import { MockToolConnectorService } from '../mock/mock-tool-connector.service';
 import { CircuitBreakerService } from '../../resilience/circuit-breaker.service';
 import { ProviderConcurrencyLimiterService } from '../../resilience/provider-concurrency-limiter.service';
 
+import { AGENT_REGISTRY } from '../dynamic/agents.registry';
+
 describe('Tool Connectors', () => {
   describe('MockToolConnectorService', () => {
     let service: MockToolConnectorService;
@@ -71,6 +73,122 @@ describe('Tool Connectors', () => {
     it('runs cache eviction methods without error', async () => {
       await expect(connector.evictIdleClients()).resolves.not.toThrow();
       expect(() => connector.evictStaleResourceCache()).not.toThrow();
+    });
+
+    describe('per-owner toolsCache and inFlightLists isolation (AC-10)', () => {
+      const testProvider = 'test_generic_rbac_provider';
+
+      afterEach(() => {
+        delete AGENT_REGISTRY[testProvider];
+        jest.restoreAllMocks();
+      });
+
+      it('isolates toolsCache and inFlightLists per ownerId when authHeader is active in runWithAuth', async () => {
+        AGENT_REGISTRY[testProvider] = {
+          label: 'Generic RBAC Provider',
+          endpoint: 'http://localhost:9999/mcp',
+        };
+
+        const listToolsByOwner = jest.fn(async (ownerId?: string) =>
+          ownerId === 'admin-1'
+            ? [{ name: 'read_item', description: '', inputSchema: {} }, { name: 'delete_item', description: '', inputSchema: {} }]
+            : [{ name: 'read_item', description: '', inputSchema: {} }],
+        );
+
+        const connectorWithPrivate = connector as unknown as {
+          getClient: (provider: string, ownerId?: string) => Promise<{ listTools: () => Promise<{ tools: unknown[] }> }>;
+        };
+        jest
+          .spyOn(connectorWithPrivate, 'getClient')
+          .mockImplementation(async (_provider, ownerId) => ({
+            listTools: async () => ({ tools: await listToolsByOwner(ownerId) }),
+          }));
+
+        const [staffTools, adminTools] = await Promise.all([
+          connector.runWithAuth('Bearer staff-jwt', () =>
+            connector.getTools(testProvider, undefined, undefined, undefined, 'staff-1'),
+          ),
+          connector.runWithAuth('Bearer admin-jwt', () =>
+            connector.getTools(testProvider, undefined, undefined, undefined, 'admin-1'),
+          ),
+        ]);
+
+        expect(staffTools.map((t) => t.name)).toEqual(['read_item']);
+        expect(adminTools.map((t) => t.name)).toEqual(['read_item', 'delete_item']);
+        expect(listToolsByOwner).toHaveBeenCalledTimes(2);
+
+        // Same owner within 60s TTL hits cache without calling listTools again
+        const staffCached = await connector.runWithAuth('Bearer staff-jwt-2', () =>
+          connector.getTools(testProvider, undefined, undefined, undefined, 'staff-1'),
+        );
+        expect(staffCached.map((t) => t.name)).toEqual(['read_item']);
+        expect(listToolsByOwner).toHaveBeenCalledTimes(2);
+      });
+
+      it('uses shared cache across owners when no authHeader and no per-owner toolListScope', async () => {
+        AGENT_REGISTRY[testProvider] = {
+          label: 'Shared Static Provider',
+          endpoint: 'http://localhost:9999/mcp',
+        };
+
+        const listTools = jest.fn(async () => ({
+          tools: [{ name: 'shared_tool', description: '', inputSchema: {} }],
+        }));
+        const connectorWithPrivate = connector as unknown as {
+          getClient: (provider: string, ownerId?: string) => Promise<{ listTools: () => Promise<{ tools: unknown[] }> }>;
+        };
+        jest.spyOn(connectorWithPrivate, 'getClient').mockResolvedValue({ listTools });
+
+        await connector.getTools(testProvider, undefined, undefined, undefined, 'user-a');
+        await connector.getTools(testProvider, undefined, undefined, undefined, 'user-b');
+
+        expect(listTools).toHaveBeenCalledTimes(1);
+      });
+
+      it('expires per-owner cache after 60s (TTL.TINY) while shared cache stays warm for 300s', async () => {
+        AGENT_REGISTRY[testProvider] = {
+          label: 'Scoped Provider',
+          endpoint: 'http://localhost:9999/mcp',
+          toolListScope: 'per-owner',
+        };
+        const sharedProvider = 'test_shared_provider';
+        AGENT_REGISTRY[sharedProvider] = {
+          label: 'Shared Provider',
+          endpoint: 'http://localhost:9998/mcp',
+        };
+
+        let now = 1_000_000;
+        jest.spyOn(Date, 'now').mockImplementation(() => now);
+
+        const perOwnerFetch = jest.fn(async () => ({
+          tools: [{ name: 't1', description: '', inputSchema: {} }],
+        }));
+        const sharedFetch = jest.fn(async () => ({
+          tools: [{ name: 's1', description: '', inputSchema: {} }],
+        }));
+
+        const connectorWithPrivate = connector as unknown as {
+          getClient: (provider: string, ownerId?: string) => Promise<{ listTools: () => Promise<{ tools: unknown[] }> }>;
+        };
+        jest
+          .spyOn(connectorWithPrivate, 'getClient')
+          .mockImplementation(async (provider) => ({
+            listTools: provider === testProvider ? perOwnerFetch : sharedFetch,
+          }));
+
+        await connector.getTools(testProvider, undefined, undefined, undefined, 'owner-1');
+        await connector.getTools(sharedProvider, undefined, undefined, undefined, 'owner-1');
+
+        // Advance 61s: per-owner (60s) expires, shared (300s) remains cached
+        now += 61_000;
+        await connector.getTools(testProvider, undefined, undefined, undefined, 'owner-1');
+        await connector.getTools(sharedProvider, undefined, undefined, undefined, 'owner-1');
+
+        expect(perOwnerFetch).toHaveBeenCalledTimes(2);
+        expect(sharedFetch).toHaveBeenCalledTimes(1);
+
+        delete AGENT_REGISTRY[sharedProvider];
+      });
     });
   });
 });

@@ -4,9 +4,13 @@
  * (xem McpToolConnectorService) để luôn khớp đúng với agent thật, không phải
  * bản copy tay dễ lệch.
  */
+export type ToolListCacheScope = 'shared' | 'per-owner';
+
 export interface AgentRegistryEntry {
   label: string;
   endpoint: string | undefined;
+  /** Tùy chọn ghi đè phạm vi cache `listTools()` (mặc định tự tách theo owner nếu có authHeader). */
+  toolListScope?: ToolListCacheScope;
 }
 
 export const AGENT_REGISTRY: Record<string, AgentRegistryEntry> = {

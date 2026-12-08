@@ -457,3 +457,87 @@ describe('AutonomousEngine — routingDecision sub-mode (AC-13)', () => {
     expect(reactLoop.run).toHaveBeenCalledTimes(2);
   });
 });
+
+describe('AutonomousEngine — HITL resume turnContext & authHeader (AC-14 & AC-15)', () => {
+  it('lọc agents theo turnContext.allowedProviders và khôi phục runtimeContext + authHeader khi resume ReAct approval', async () => {
+    const reactLoop = {
+      run: jest.fn().mockResolvedValue({ answer: 'Đã hủy đơn.', toolCalls: [] }),
+    };
+    const cancellation = { isCancelled: jest.fn().mockResolvedValue(false) };
+    const checkpointPause = { pauseForApproval: jest.fn(), pauseForClarification: jest.fn() };
+    const metrics = { incrementBehaviorSignal: jest.fn() };
+    const supervisor = {
+      getAvailableAgents: jest.fn().mockResolvedValue([
+        { provider: 'provider_a', label: 'A', description: 'A' },
+        { provider: 'provider_b', label: 'B', description: 'B' },
+      ]),
+    };
+    const toolProvider = {
+      callTool: jest.fn().mockResolvedValue({
+        content: [{ type: 'text', text: '{"cancelled":true}' }],
+        isError: false,
+      }),
+    };
+    const resumeEngine = new AutonomousEngine(
+      reactLoop as never,
+      cancellation as never,
+      checkpointPause as never,
+      metrics as never,
+      undefined,
+      supervisor as never,
+      undefined,
+      undefined,
+      toolProvider as never,
+    );
+
+    const checkpoint = {
+      id: 'cp-react-1',
+      replyMessageId: 'msg-react-1',
+      userId: 'user-1',
+      botUserId: 'bot-1',
+      channelId: 'conv-1',
+      conversationId: 'conv-1',
+      workspaceId: 'ws-1',
+      channelType: 'web',
+      sessionType: 'single',
+      originalPrompt: 'Hủy đơn 1',
+      pendingTool: { provider: 'provider_a', name: 'cancel_order', args: { id: '1' } },
+      pendingTask: '',
+      roundsSoFar: [],
+      remainingSteps: [],
+      toolCalls: [],
+      history: [],
+      kind: 'approval',
+      engineMode: 'single_agent',
+      turnContext: {
+        allowedProviders: ['provider_a'],
+        runtimeContext: {
+          timezone: 'Asia/Ho_Chi_Minh',
+          systemInstructions: 'Format VND',
+        },
+        model: 'deepseek-chat',
+        enableCriticReflection: true,
+      },
+    };
+
+    const result = await resumeEngine.resume(checkpoint as never, {
+      authHeader: 'Bearer fresh-approve-jwt',
+    });
+
+    expect(result.content).toBe('Đã hủy đơn.');
+    expect(reactLoop.run).toHaveBeenCalledWith(
+      expect.objectContaining({
+        provider: 'provider_a',
+        providers: ['provider_a'],
+        authHeader: 'Bearer fresh-approve-jwt',
+        runtimeContext: {
+          timezone: 'Asia/Ho_Chi_Minh',
+          systemInstructions: 'Format VND',
+        },
+        model: 'deepseek-chat',
+        enableCriticReflection: true,
+      }),
+      undefined,
+    );
+  });
+});

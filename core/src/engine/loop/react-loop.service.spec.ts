@@ -565,6 +565,7 @@ describe('ReactLoopService', () => {
       baseDto.prompt,
       expect.any(AbortSignal),
       baseDto.workspaceId,
+      baseDto.userId,
     );
   });
 
@@ -623,6 +624,7 @@ describe('ReactLoopService', () => {
         baseDto.prompt,
         expect.any(AbortSignal),
         baseDto.workspaceId,
+        baseDto.userId,
       );
       expect(toolNamesSentToModel()).toEqual(
         expect.arrayContaining(['get_database_schema', 'read_skill']),

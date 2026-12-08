@@ -84,18 +84,23 @@ export class ApprovalRequestService {
       return;
     }
 
-    await this.enqueueApprovalJob(checkpoint, dto.userId);
+    await this.enqueueApprovalJob(checkpoint, dto.userId, dto.authHeader);
   }
 
   private async enqueueApprovalJob(
     checkpoint: CheckpointResponseDto,
     userId: string,
+    authHeader?: string,
   ): Promise<void> {
     try {
       await this.queueService.addJob(
         EQueueName.AI_ORCHESTRATION_QUEUE,
         EJobName.PROCESS_APPROVAL,
-        { checkpointId: checkpoint.id, userId },
+        {
+          checkpointId: checkpoint.id,
+          userId,
+          ...(authHeader ? { authHeader } : {}),
+        },
         { attempts: 1 },
       );
     } catch (error) {

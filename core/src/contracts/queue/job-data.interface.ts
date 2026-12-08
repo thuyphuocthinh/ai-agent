@@ -33,6 +33,8 @@ export interface IProcessAiTriggerJobData {
 export interface IProcessApprovalJobData {
   checkpointId: string;
   userId: string;
+  /** Transient Authorization header forwarded to downstream MCP calls; never persisted to DB. */
+  authHeader?: string;
 }
 
 export interface IUpdateDynamicProviderTokenJobData {

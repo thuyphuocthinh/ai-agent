@@ -8,6 +8,7 @@ import {
   EExecutionEngineMode,
   EForcedExecutionMode,
   EngineExecutionContext,
+  EngineResumeOptions,
   EngineRoutingContext,
   IExecutionEngine,
 } from '../../../contracts/engine/execution-engine.interface';
@@ -206,12 +207,15 @@ export class DeterministicEngine implements IExecutionEngine {
     );
   }
 
-  async resume(checkpoint: CheckpointResponseDto): Promise<AnswerResult> {
+  async resume(
+    checkpoint: CheckpointResponseDto,
+    options?: EngineResumeOptions,
+  ): Promise<AnswerResult> {
     const { replyMessageId, kind } = checkpoint;
     this.logger.log(`[DeterministicEngine] Khép kín Resume cho turn ${replyMessageId} (kind=${kind})`);
 
     if (kind === ECheckpointKind.CLARIFICATION) {
-      return this.resumeClarification(checkpoint);
+      return this.resumeClarification(checkpoint, options);
     }
 
     if (kind === ECheckpointKind.APPROVAL) {
@@ -221,13 +225,17 @@ export class DeterministicEngine implements IExecutionEngine {
     throw new Error(`[DeterministicEngine] Không hỗ trợ loại checkpoint kind=${kind}`);
   }
 
-  private resumeClarification(checkpoint: CheckpointResponseDto): Promise<AnswerResult> {
+  private resumeClarification(
+    checkpoint: CheckpointResponseDto,
+    options?: EngineResumeOptions,
+  ): Promise<AnswerResult> {
     const selected = checkpoint.selectedProvider ?? checkpoint.pendingTask ?? '';
     const clarifiedPrompt = buildClarifiedPrompt(
       checkpoint.originalPrompt,
       selected,
       checkpoint.selectedProvider,
     );
+    const turnContext = checkpoint.turnContext;
 
     const context: EngineExecutionContext = {
       data: {
@@ -239,6 +247,17 @@ export class DeterministicEngine implements IExecutionEngine {
         channelType: checkpoint.channelType,
         sessionType: checkpoint.sessionType,
         workflowId: (checkpoint as unknown as { workflowId?: string }).workflowId,
+        ...(options?.authHeader ? { authHeader: options.authHeader } : {}),
+        ...(turnContext?.allowedProviders?.length
+          ? { allowedProviders: [...turnContext.allowedProviders] }
+          : {}),
+        ...(turnContext?.runtimeContext
+          ? { runtimeContext: turnContext.runtimeContext }
+          : {}),
+        ...(turnContext?.model ? { model: turnContext.model } : {}),
+        ...(turnContext?.enableCriticReflection !== undefined
+          ? { enableCriticReflection: turnContext.enableCriticReflection }
+          : {}),
       },
       metadata: (checkpoint as unknown as { metadata?: EngineExecutionContext['metadata'] }).metadata,
       replyMessageId: checkpoint.replyMessageId,

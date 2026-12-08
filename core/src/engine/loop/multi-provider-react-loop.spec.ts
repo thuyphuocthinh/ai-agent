@@ -107,12 +107,14 @@ describe('Multi-Provider Single Agent ReAct Loop (AC-1 & AC-2)', () => {
       baseDto.prompt,
       expect.any(AbortSignal),
       undefined,
+      baseDto.userId,
     );
     expect(mockMcpClient.getTools).toHaveBeenCalledWith(
       'slack',
       baseDto.prompt,
       expect.any(AbortSignal),
       undefined,
+      baseDto.userId,
     );
 
     expect(mockStrategy.startChat).toHaveBeenCalledWith(

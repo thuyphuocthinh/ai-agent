@@ -54,6 +54,8 @@ export class ResolveApprovalRequestDto {
   // Id ứng viên được chọn khi làm rõ (ưu tiên hơn selectedProvider).
   selectedCandidateId?: string;
   editedArgs?: Record<string, any>;
+  /** Transient Authorization header forwarded to downstream MCP calls; never persisted to DB. */
+  authHeader?: string;
 }
 
 export class ResolveApprovalResponseDto {

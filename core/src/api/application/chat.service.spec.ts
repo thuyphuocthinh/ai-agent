@@ -578,6 +578,34 @@ describe('ChatService', () => {
       expect(chunks[chunks.length - 1].type).toBe('finish');
     });
 
+    it('forwards transient authHeader into approvals.resolveApproval when supplied', async () => {
+      const { turn, approvalId } = await pausedTurn();
+      let userId = '';
+      queueDispatcher.dispatch.mock.calls.forEach(([, , jobData]) => (userId = jobData.userId));
+      approvals.resolveApproval.mockImplementation(async () => {
+        await messages.updateMessage({ id: approvalId, content: 'ok' });
+        await agentStream.emitStep({ userId, channelId: 'c', messageId: approvalId }, { type: 'done' });
+      });
+
+      await readAll(
+        await service.approve(
+          turn.sessionId,
+          approvalId,
+          'approve',
+          undefined,
+          'Bearer delegation-jwt-456',
+        ),
+      );
+
+      expect(approvals.resolveApproval).toHaveBeenCalledWith({
+        userId,
+        messageId: approvalId,
+        action: 'approve',
+        selectedProvider: undefined,
+        authHeader: 'Bearer delegation-jwt-456',
+      });
+    });
+
     it('supports reject', async () => {
       const { turn, approvalId } = await pausedTurn();
       approvals.resolveApproval.mockImplementation(async () => {

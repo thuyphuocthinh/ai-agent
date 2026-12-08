@@ -61,6 +61,7 @@ describe('PrismaCheckpointService', () => {
         roundsSoFar: [],
         remainingSteps: [],
         history: [],
+        turnContext: null,
         status: CheckpointStatus.PENDING,
         expiresAt: new Date(now.getTime() + 100000),
         executionStartedAt: null,
@@ -84,6 +85,59 @@ describe('PrismaCheckpointService', () => {
       expect(mockPrisma.user.upsert).toHaveBeenCalled();
       expect(mockPrisma.conversation.upsert).toHaveBeenCalled();
       expect(mockPrisma.checkpoint.create).toHaveBeenCalled();
+    });
+
+    it('persists and maps non-secret turnContext across create() and toResponseDto()', async () => {
+      const now = new Date();
+      const turnContext = {
+        allowedProviders: ['provider_a'],
+        runtimeContext: { timezone: 'Asia/Ho_Chi_Minh', systemInstructions: 'Rule 1' },
+        model: 'deepseek-chat',
+        enableCriticReflection: true,
+      };
+      mockPrisma.checkpoint.create.mockResolvedValue({
+        id: 'cp-ctx',
+        replyMessageId: 'reply-ctx',
+        userId: 'usr_admin_default',
+        conversationId: 'conv-123',
+        workspaceId: 'default',
+        sessionType: 'web',
+        originalPrompt: 'Run tool',
+        pendingTool: { provider: 'provider_a', name: 'write_item', args: {} },
+        pendingTask: 'Run tool',
+        kind: CheckpointKind.APPROVAL,
+        riskLevel: null,
+        clarificationQuestion: null,
+        clarificationCandidates: null,
+        selectedProvider: null,
+        roundsSoFar: [],
+        remainingSteps: [],
+        history: [],
+        turnContext,
+        status: CheckpointStatus.PENDING,
+        expiresAt: new Date(now.getTime() + 100000),
+        executionStartedAt: null,
+        toolExecutedAt: null,
+        createdAt: now,
+        updatedAt: now,
+      });
+
+      const res = await service.create({
+        replyMessageId: 'reply-ctx',
+        userId: 'usr_admin_default',
+        conversationId: 'conv-123',
+        originalPrompt: 'Run tool',
+        pendingTask: 'Run tool',
+        pendingTool: { provider: 'provider_a', name: 'write_item', args: {} },
+        turnContext,
+      });
+
+      expect(mockPrisma.checkpoint.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ turnContext }),
+        }),
+      );
+      expect(res.turnContext).toEqual(turnContext);
     });
   });
 

@@ -12,9 +12,12 @@ import {
   IExecutionEngine,
   EngineRoutingContext,
   EngineExecutionContext,
+  EngineResumeOptions,
   EExecutionEngineMode,
   EForcedExecutionMode,
 } from '../../../contracts/engine/execution-engine.interface';
+import { IProcessAiTriggerJobData } from '@agent/core/infrastructure/queue';
+import { filterByAllowedProviders } from '../utils/allowed-providers.util';
 import {
   AnswerResult,
   ApprovalRequiredDelegateResult,
@@ -571,8 +574,41 @@ export class AutonomousEngine implements IExecutionEngine {
   // RESUME KHÉP KÍN (ReAct hoặc Supervisor)
   // ==========================================
 
-  async resume(checkpoint: CheckpointResponseDto): Promise<AnswerResult> {
-    const agents = this.agentDiscovery
+  private buildResumedTriggerData(
+    checkpoint: CheckpointResponseDto,
+    options?: EngineResumeOptions,
+  ): IProcessAiTriggerJobData {
+    const turnContext = checkpoint.turnContext;
+    const conversationId = checkpoint.conversationId ?? checkpoint.channelId;
+    return {
+      userId: checkpoint.userId,
+      channelId: conversationId,
+      conversationId,
+      workspaceId: checkpoint.workspaceId,
+      tenantId: checkpoint.workspaceId,
+      messageId: checkpoint.replyMessageId,
+      botUserId: checkpoint.botUserId,
+      channelType: checkpoint.channelType,
+      sessionType: checkpoint.sessionType,
+      ...(options?.authHeader ? { authHeader: options.authHeader } : {}),
+      ...(turnContext?.allowedProviders?.length
+        ? { allowedProviders: [...turnContext.allowedProviders] }
+        : {}),
+      ...(turnContext?.runtimeContext
+        ? { runtimeContext: turnContext.runtimeContext }
+        : {}),
+      ...(turnContext?.model ? { model: turnContext.model } : {}),
+      ...(turnContext?.enableCriticReflection !== undefined
+        ? { enableCriticReflection: turnContext.enableCriticReflection }
+        : {}),
+    };
+  }
+
+  async resume(
+    checkpoint: CheckpointResponseDto,
+    options?: EngineResumeOptions,
+  ): Promise<AnswerResult> {
+    const discoveredAgents = this.agentDiscovery
       ? await this.agentDiscovery.getAvailableAgents(
           checkpoint.userId,
           checkpoint.workspaceId,
@@ -583,6 +619,10 @@ export class AutonomousEngine implements IExecutionEngine {
           checkpoint.workspaceId,
         )
       : [];
+    const agents = filterByAllowedProviders(
+      discoveredAgents,
+      checkpoint.turnContext?.allowedProviders,
+    );
 
     // Nếu checkpoint thuộc về chu trình Supervisor (có pendingTask, roundsSoFar hoặc remainingSteps)
     const isSupervisorCheckpoint =
@@ -593,15 +633,15 @@ export class AutonomousEngine implements IExecutionEngine {
 
     if (isSupervisorCheckpoint && this.supervisor && this.streamSink && this.memoryManager) {
       this.logger.log(`[AutonomousEngine] Resume chu trình Dynamic Supervisor cho checkpoint ${checkpoint.id}`);
-      return this.resumeSupervisorCheckpoint(checkpoint, agents);
+      return this.resumeSupervisorCheckpoint(checkpoint, agents, options);
     }
 
     if (checkpoint.kind === ECheckpointKind.CLARIFICATION) {
-      return this.resumeReActClarification(checkpoint, agents);
+      return this.resumeReActClarification(checkpoint, agents, options);
     }
 
     if (checkpoint.kind === ECheckpointKind.APPROVAL) {
-      return this.resumeReActApproval(checkpoint, agents);
+      return this.resumeReActApproval(checkpoint, agents, options);
     }
 
     throw new Error(`[AutonomousEngine] Không hỗ trợ checkpoint kind=${checkpoint.kind}`);
@@ -610,17 +650,9 @@ export class AutonomousEngine implements IExecutionEngine {
   private async resumeSupervisorCheckpoint(
     checkpoint: CheckpointResponseDto,
     agents: AvailableAgentDto[],
+    options?: EngineResumeOptions,
   ): Promise<AnswerResult> {
-    const triggerData = {
-      userId: checkpoint.userId,
-      channelId: checkpoint.channelId,
-      workspaceId: checkpoint.workspaceId,
-      messageId: checkpoint.replyMessageId,
-      botUserId: checkpoint.botUserId,
-      channelType: checkpoint.channelType,
-      sessionType: checkpoint.sessionType,
-      conversationId: checkpoint.conversationId,
-    };
+    const triggerData = this.buildResumedTriggerData(checkpoint, options);
 
     if (checkpoint.kind === ECheckpointKind.CLARIFICATION) {
       const forcedStep: DelegationDto = {
@@ -689,6 +721,7 @@ export class AutonomousEngine implements IExecutionEngine {
   private async resumeReActClarification(
     checkpoint: CheckpointResponseDto,
     agents: AvailableAgentDto[],
+    options?: EngineResumeOptions,
   ): Promise<AnswerResult> {
     const selectedAgent = agents.find((a) => a.provider === checkpoint.selectedProvider);
     const candidateLabel = selectedAgent?.label ?? checkpoint.selectedProvider ?? '';
@@ -699,16 +732,7 @@ export class AutonomousEngine implements IExecutionEngine {
     );
 
     const context: EngineExecutionContext = {
-      data: {
-        userId: checkpoint.userId,
-        channelId: checkpoint.conversationId ?? checkpoint.channelId,
-        conversationId: checkpoint.conversationId ?? checkpoint.channelId,
-        messageId: checkpoint.replyMessageId,
-        workspaceId: checkpoint.workspaceId,
-        tenantId: checkpoint.workspaceId,
-        sessionType: checkpoint.sessionType,
-        channelType: checkpoint.channelType,
-      },
+      data: this.buildResumedTriggerData(checkpoint, options),
       replyMessageId: checkpoint.replyMessageId,
       prompt: clarifiedPrompt,
       agents,
@@ -724,6 +748,7 @@ export class AutonomousEngine implements IExecutionEngine {
   private async resumeReActApproval(
     checkpoint: CheckpointResponseDto,
     agents: AvailableAgentDto[],
+    options?: EngineResumeOptions,
   ): Promise<AnswerResult> {
     const pendingTool = checkpoint.pendingTool;
     if (!pendingTool) {
@@ -766,16 +791,7 @@ export class AutonomousEngine implements IExecutionEngine {
     });
 
     const context: EngineExecutionContext = {
-      data: {
-        userId: checkpoint.userId,
-        channelId: checkpoint.conversationId ?? checkpoint.channelId,
-        conversationId: checkpoint.conversationId ?? checkpoint.channelId,
-        messageId: checkpoint.replyMessageId,
-        workspaceId: checkpoint.workspaceId,
-        tenantId: checkpoint.workspaceId,
-        sessionType: checkpoint.sessionType,
-        channelType: checkpoint.channelType,
-      },
+      data: this.buildResumedTriggerData(checkpoint, options),
       replyMessageId: checkpoint.replyMessageId,
       prompt: followUpPrompt,
       agents,

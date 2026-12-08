@@ -367,6 +367,43 @@ describe('DeterministicEngine', () => {
       expect(result).toBeDefined();
     });
 
+    it('khôi phục turnContext và authHeader tạm thời khi resume CLARIFICATION', async () => {
+      const checkpoint: CheckpointResponseDto = {
+        id: 'chk-clarify-ctx',
+        kind: ECheckpointKind.CLARIFICATION,
+        userId: 'u1',
+        channelId: 'c1',
+        conversationId: 'c1',
+        workspaceId: 'ws-1',
+        replyMessageId: 'reply-chk-ctx',
+        originalPrompt: 'Hủy đơn hàng',
+        selectedProvider: 'provider_a',
+        history: [],
+        workflowId: 'wf-order-cancel',
+        turnContext: {
+          allowedProviders: ['provider_a'],
+          runtimeContext: { timezone: 'Asia/Ho_Chi_Minh', systemInstructions: 'Rule X' },
+          model: 'deepseek-chat',
+          enableCriticReflection: true,
+        },
+      } as unknown as CheckpointResponseDto;
+
+      await engine.resume(checkpoint, { authHeader: 'Bearer resume-token-1' });
+
+      expect(mockSingleRunner.run).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          data: expect.objectContaining({
+            authHeader: 'Bearer resume-token-1',
+            allowedProviders: ['provider_a'],
+            runtimeContext: { timezone: 'Asia/Ho_Chi_Minh', systemInstructions: 'Rule X' },
+            model: 'deepseek-chat',
+            enableCriticReflection: true,
+          }),
+        }),
+      );
+    });
+
     it('thực thi tool đã duyệt và hoàn tất checkpoint loại APPROVAL', async () => {
       const checkpoint: CheckpointResponseDto = {
         id: 'chk-appr-1',

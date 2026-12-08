@@ -156,6 +156,7 @@ model Checkpoint {
   roundsSoFar             Json             @default("[]") @map("rounds_so_far") // Snapshot các bước đã hoàn tất
   remainingSteps          Json             @default("[]") @map("remaining_steps") // Các bước còn lại để resume
   history                 Json             @default("[]")
+  turnContext             Json?            @map("turn_context") // Non-secret turn context (allowedProviders, runtimeContext, model, enableCriticReflection)
   status                  CheckpointStatus @default(PENDING)
   expiresAt               DateTime         @map("expires_at") @db.Timestamptz
   executionStartedAt      DateTime?        @map("execution_started_at") @db.Timestamptz

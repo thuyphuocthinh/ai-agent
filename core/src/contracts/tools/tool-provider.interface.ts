@@ -33,6 +33,7 @@ export interface IToolProvider {
     query?: string,
     signal?: AbortSignal,
     workspaceId?: string,
+    ownerId?: string,
   ): Promise<McpToolDto[]>;
 
   /**

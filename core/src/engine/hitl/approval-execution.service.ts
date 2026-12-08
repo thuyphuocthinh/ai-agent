@@ -24,6 +24,7 @@ import {
   EExecutionEngineMode,
 } from '../../contracts/engine/execution-engine.interface';
 import { ActionAuditService, EReviewerType, EPolicyVerdict } from '../../security';
+import { IToolProvider, TOOL_PROVIDER } from '../../contracts';
 
 /**
  * ApprovalExecutionService
@@ -52,6 +53,9 @@ export class ApprovalExecutionService {
     private readonly turnRecorder?: TurnEventRecorderService,
     @Optional()
     private readonly actionAudit?: ActionAuditService,
+    @Optional()
+    @Inject(TOOL_PROVIDER)
+    private readonly toolProvider?: IToolProvider,
   ) {}
 
   async processApprovalJob(data: IProcessApprovalJobData): Promise<void> {
@@ -110,14 +114,22 @@ export class ApprovalExecutionService {
     const engine = this.engineRegistry.get(targetMode);
 
     if (engine?.resume) {
+      const runWithAuth = this.toolProvider?.runWithAuth
+        ? <T>(fn: () => Promise<T>) =>
+            this.toolProvider!.runWithAuth!(data.authHeader, fn)
+        : <T>(fn: () => Promise<T>) => fn();
+
       await this.runResumableTurn(
         checkpoint,
         data.userId,
         `resume:${engine.id}`,
-        async () => {
-          const result = await engine.resume!(checkpoint);
-          await this.finishTurn(checkpoint, result);
-        },
+        () =>
+          runWithAuth(async () => {
+            const result = await engine.resume!(checkpoint, {
+              authHeader: data.authHeader,
+            });
+            await this.finishTurn(checkpoint, result);
+          }),
       );
       return;
     }

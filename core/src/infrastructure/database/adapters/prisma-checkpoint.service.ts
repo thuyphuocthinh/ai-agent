@@ -7,6 +7,7 @@ import {
 import {
   AmbiguousAgentCandidate,
   CheckpointResponseDto,
+  CheckpointTurnContext,
   ClaimCheckpointExecutionRequestDto,
   ClaimCheckpointRequestDto,
   ClaimCheckpointResponseDto,
@@ -127,6 +128,9 @@ export class PrismaCheckpointService {
               ]) as Prisma.InputJsonArray,
           remainingSteps: (dto.remainingSteps ? JSON.parse(JSON.stringify(dto.remainingSteps)) : []) as Prisma.InputJsonArray,
           history: (dto.history ? JSON.parse(JSON.stringify(dto.history)) : []) as Prisma.InputJsonArray,
+          turnContext: dto.turnContext
+            ? (JSON.parse(JSON.stringify(dto.turnContext)) as Prisma.InputJsonObject)
+            : Prisma.JsonNull,
           status: CheckpointStatus.PENDING,
           expiresAt,
         },
@@ -380,6 +384,7 @@ export class PrismaCheckpointService {
     roundsSoFar: Prisma.JsonValue;
     remainingSteps: Prisma.JsonValue;
     history: Prisma.JsonValue;
+    turnContext: Prisma.JsonValue | null;
     status: CheckpointStatus;
     expiresAt: Date;
     executionStartedAt: Date | null;
@@ -421,6 +426,7 @@ export class PrismaCheckpointService {
       })(),
       remainingSteps: (record.remainingSteps as unknown as DelegationDto[]) || [],
       history: (record.history as unknown as ChatHistoryTurnDto[]) || [],
+      turnContext: (record.turnContext as unknown as CheckpointTurnContext) ?? null,
       status: record.status.toLowerCase() as OrchestrationCheckpointStatus,
       kind: record.kind.toLowerCase() as ECheckpointKind,
       riskLevel: (record.riskLevel as ECheckpointRiskLevel) ?? null,

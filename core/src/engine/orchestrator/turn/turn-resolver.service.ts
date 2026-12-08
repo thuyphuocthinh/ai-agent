@@ -19,17 +19,7 @@ import { AnswerResult } from '../../../contracts/engine/orchestration-answer.typ
 import { MemoryManagerService } from '../../../memory/memory-manager.service';
 import { EffectiveConversationContext } from '../../../contracts/memory/conversation-compaction.interface';
 import { ConversationCompactionService } from '../context/conversation-compaction.service';
-
-function filterByAllowedProviders(
-  agents: AvailableAgentDto[],
-  allowedProviders?: string[],
-): AvailableAgentDto[] {
-  if (!allowedProviders || allowedProviders.length === 0) {
-    return agents;
-  }
-  const allowSet = new Set(allowedProviders);
-  return agents.filter((agent) => allowSet.has(agent.provider));
-}
+import { filterByAllowedProviders } from '../utils/allowed-providers.util';
 
 /**
  * TurnResolverService

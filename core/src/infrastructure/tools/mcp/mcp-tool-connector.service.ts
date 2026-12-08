@@ -17,12 +17,12 @@ import {
   McpToolDto,
 } from '../../../contracts/dtos/mcp.dto';
 import { AGENT_REGISTRY } from '../dynamic/agents.registry';
-import { ORCHESTRATION_ERROR } from '../../../constants';
+import { CACHE, ORCHESTRATION_ERROR } from '../../../constants';
 import { CircuitBreakerService } from '../../resilience/circuit-breaker.service';
 import { ProviderConcurrencyLimiterService } from '../../resilience/provider-concurrency-limiter.service';
 import { abortableSleep } from '../../../common/async/abortable-sleep.util';
 import { withTimeout } from './timeout.util';
-import { clientCacheKey } from './route-key.util';
+import { clientCacheKey, toolsCacheKey } from './route-key.util';
 import { PiiScrubberUtil } from '../../../common/text/pii/pii-scrubber.util';
 import { DynamicToolRegistryService } from '../dynamic/dynamic-tool-registry.service';
 import { DynamicToolExecutorService } from '../dynamic/dynamic-tool-executor.service';
@@ -194,13 +194,20 @@ export class McpToolConnectorService implements IToolProvider {
     cacheMap: Map<string, CacheEntry<T>>,
     fetchFn: (client: Client) => Promise<T[]>,
     signal?: AbortSignal,
+    options?: {
+      cacheKey?: string;
+      ttlMs?: number;
+      ownerId?: string;
+    },
   ): Promise<T[]> {
-    const cached = cacheMap.get(provider);
-    if (cached && Date.now() - cached.fetchedAt < MCP_TOOLS_CACHE_TTL_MS) {
+    const resolvedCacheKey = options?.cacheKey ?? provider;
+    const ttlMs = options?.ttlMs ?? MCP_TOOLS_CACHE_TTL_MS;
+    const cached = cacheMap.get(resolvedCacheKey);
+    if (cached && Date.now() - cached.fetchedAt < ttlMs) {
       return cached.data;
     }
 
-    const inFlightKey = `${provider}:${cacheMap === this.resourcesCache ? 'res' : cacheMap === this.promptsCache ? 'prompt' : 'tool'}`;
+    const inFlightKey = `${resolvedCacheKey}:${cacheMap === this.resourcesCache ? 'res' : cacheMap === this.promptsCache ? 'prompt' : 'tool'}`;
     const existing = this.inFlightLists.get(inFlightKey) as Promise<T[]> | undefined;
     if (existing) return existing;
 
@@ -208,9 +215,9 @@ export class McpToolConnectorService implements IToolProvider {
     const fetchPromise = (async () => {
       try {
         const data = await this.callAuthStorage.run(authHeader, () =>
-          this.withReconnect(provider, undefined, fetchFn, 3, signal),
+          this.withReconnect(provider, options?.ownerId, fetchFn, 3, signal),
         );
-        cacheMap.set(provider, { data, fetchedAt: Date.now() });
+        cacheMap.set(resolvedCacheKey, { data, fetchedAt: Date.now() });
         return data;
       } finally {
         this.inFlightLists.delete(inFlightKey);
@@ -226,6 +233,7 @@ export class McpToolConnectorService implements IToolProvider {
     query?: string,
     signal?: AbortSignal,
     _workspaceId?: string,
+    ownerId?: string,
   ): Promise<McpToolDto[]> {
     if (provider === 'native' && this.nativeRegistry) {
       return this.nativeRegistry.getAllTools();
@@ -234,6 +242,18 @@ export class McpToolConnectorService implements IToolProvider {
     if (this.dynamicRegistry && (await this.dynamicRegistry.isDynamicProvider(provider))) {
       return this.dynamicRegistry.getTools(provider, query);
     }
+
+    const hasCallerAuth = Boolean(this.callAuthStorage.getStore());
+    const registryScope = AGENT_REGISTRY[provider]?.toolListScope;
+    const perOwner =
+      registryScope === 'per-owner' ||
+      (registryScope !== 'shared' && hasCallerAuth);
+    const effectiveOwnerId = perOwner ? ownerId : undefined;
+    const cacheKey = toolsCacheKey(provider, perOwner, effectiveOwnerId);
+    const ttlMs =
+      (perOwner
+        ? CACHE.TOOLS.SETTINGS.PER_OWNER_TTL
+        : CACHE.TOOLS.SETTINGS.SHARED_TTL) * 1000;
 
     const tools = await this.getCachedList(
       provider,
@@ -248,6 +268,7 @@ export class McpToolConnectorService implements IToolProvider {
         return (result.tools || []) as McpToolDto[];
       },
       signal,
+      { cacheKey, ttlMs, ownerId: effectiveOwnerId },
     );
 
     return tools;

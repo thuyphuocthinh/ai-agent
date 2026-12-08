@@ -195,6 +195,32 @@ describe('ApprovalRequestService', () => {
       expect(mockMessageClient.updateMessage).not.toHaveBeenCalled();
     });
 
+    it('approve: forwards transient authHeader into PROCESS_APPROVAL job without writing it to checkpoint', async () => {
+      mockCheckpoint.findPendingByReplyMessageId.mockResolvedValue(checkpoint);
+
+      await service.resolveApproval({
+        userId: 'user-1',
+        messageId: 'approval-msg-1',
+        action: 'approve',
+        authHeader: 'Bearer transient-token',
+      });
+
+      expect(mockCheckpoint.claim).toHaveBeenCalledWith({
+        id: 'checkpoint-1',
+        toStatus: OrchestrationCheckpointStatus.APPROVED,
+      });
+      expect(mockQueueService.addJob).toHaveBeenCalledWith(
+        EQueueName.AI_ORCHESTRATION_QUEUE,
+        EJobName.PROCESS_APPROVAL,
+        {
+          checkpointId: 'checkpoint-1',
+          userId: 'user-1',
+          authHeader: 'Bearer transient-token',
+        },
+        { attempts: 1 },
+      );
+    });
+
     it('edit_and_approve: correctly validates and passes updated pending tool to claim()', async () => {
       mockCheckpoint.findPendingByReplyMessageId.mockResolvedValue(checkpoint);
 

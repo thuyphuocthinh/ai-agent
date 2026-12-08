@@ -77,6 +77,11 @@ export interface EngineExecutionContext {
   metadata?: EngineExecutionMetadata;
 }
 
+export interface EngineResumeOptions {
+  /** Transient Authorization header forwarded to downstream MCP calls on resume; never persisted. */
+  authHeader?: string;
+}
+
 export interface IExecutionEngine {
   /**
    * Định danh duy nhất của Engine (ví dụ: 'single_agent', 'pipeline_chaining', 'parallel_fanout', 'dynamic_supervisor')
@@ -102,7 +107,7 @@ export interface IExecutionEngine {
    * Thực thi yêu cầu và trả về kết quả chuẩn AnswerResult
    */
   execute(context: EngineExecutionContext): Promise<AnswerResult>;
-  resume?(checkpoint: CheckpointResponseDto): Promise<AnswerResult>;
+  resume?(checkpoint: CheckpointResponseDto, options?: EngineResumeOptions): Promise<AnswerResult>;
 }
 
 export interface IExecutionEngineRegistry {

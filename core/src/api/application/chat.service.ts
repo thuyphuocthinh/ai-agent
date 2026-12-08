@@ -327,6 +327,7 @@ export class ChatService {
     messageId: string,
     action: EApprovalAction,
     selectedProvider?: string,
+    authHeader?: string,
   ): Promise<TurnStream> {
     const session = await this.sessionManager.get(sessionId);
     if (!session) throw new ChatSessionNotFoundException(sessionId);
@@ -359,6 +360,7 @@ export class ChatService {
         messageId,
         action,
         selectedProvider,
+        ...(authHeader ? { authHeader } : {}),
       });
     } catch (error) {
       turn.close();

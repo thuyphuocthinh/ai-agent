@@ -117,6 +117,49 @@ describe('CheckpointPauseService', () => {
       });
     });
 
+    it('persists non-secret turnContext and never persists transient authHeader into checkpoint', async () => {
+      const approvalNeeded = buildApprovalNeeded();
+      const dataWithAuthAndContext: IProcessAiTriggerJobData = {
+        ...data,
+        authHeader: 'Bearer super-secret-delegation-jwt',
+        allowedProviders: ['provider_a', 'provider_b'],
+        runtimeContext: {
+          timezone: 'Asia/Ho_Chi_Minh',
+          locale: 'vi-VN',
+          systemInstructions: 'Format currency cleanly',
+        },
+        model: 'deepseek-chat',
+        enableCriticReflection: true,
+      };
+
+      await service.pauseForApproval(
+        dataWithAuthAndContext,
+        originalPrompt,
+        [],
+        [],
+        [],
+        approvalNeeded,
+      );
+
+      expect(mockCheckpoint.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          turnContext: {
+            allowedProviders: ['provider_a', 'provider_b'],
+            runtimeContext: {
+              timezone: 'Asia/Ho_Chi_Minh',
+              locale: 'vi-VN',
+              systemInstructions: 'Format currency cleanly',
+            },
+            model: 'deepseek-chat',
+            enableCriticReflection: true,
+          },
+        }),
+      );
+      const savedDto = mockCheckpoint.create.mock.calls[0][0] as Record<string, unknown>;
+      expect(JSON.stringify(savedDto)).not.toContain('super-secret-delegation-jwt');
+      expect(savedDto).not.toHaveProperty('authHeader');
+    });
+
     it('persists the rounds/history/toolCalls passed in as-is (chained checkpoint case)', async () => {
       const approvalNeeded = buildApprovalNeeded();
       const roundsSoFar = [
@@ -627,6 +670,37 @@ describe('CheckpointPauseService', () => {
         content: '',
         toolCalls: undefined,
       });
+    });
+
+    it('persists non-secret turnContext and excludes authHeader on clarification checkpoint too', async () => {
+      const dataWithAuthAndContext: IProcessAiTriggerJobData = {
+        ...data,
+        authHeader: 'Bearer super-secret-clarify-jwt',
+        allowedProviders: ['notion', 'google_docs'],
+        runtimeContext: { systemInstructions: 'Clarify concisely' },
+      };
+
+      await service.pauseForClarification(
+        dataWithAuthAndContext,
+        originalPrompt,
+        [],
+        [],
+        [],
+        'lưu thông tin này lại',
+        candidates,
+        [],
+      );
+
+      expect(mockCheckpoint.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          turnContext: {
+            allowedProviders: ['notion', 'google_docs'],
+            runtimeContext: { systemInstructions: 'Clarify concisely' },
+          },
+        }),
+      );
+      const savedDto = mockCheckpoint.create.mock.calls[0][0] as Record<string, unknown>;
+      expect(savedDto).not.toHaveProperty('authHeader');
     });
 
     it('persists the rounds/history passed in as-is', async () => {

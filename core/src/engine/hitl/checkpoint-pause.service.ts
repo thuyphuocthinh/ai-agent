@@ -22,7 +22,10 @@ import {
   AmbiguousAgentCandidate,
   PendingToolCall,
 } from '../../contracts';
-import { CreateCheckpointRequestDto } from '../../contracts/dtos/checkpoint.dto';
+import {
+  CheckpointTurnContext,
+  CreateCheckpointRequestDto,
+} from '../../contracts/dtos/checkpoint.dto';
 import {
   AvailableAgentDto,
   DelegationDto,
@@ -142,6 +145,22 @@ export class CheckpointPauseService {
   // (message service, TCP) và checkpoint.create() (Postgres riêng) không bọc
   // chung transaction được — lỗi ở đây để lại message mồ côi (không checkpoint
   // để resolve) nên sửa NGAY message đó thành lỗi rõ ràng.
+  private extractTurnContext(
+    data: IProcessAiTriggerJobData,
+  ): CheckpointTurnContext | undefined {
+    const turnContext: CheckpointTurnContext = {
+      ...(data.allowedProviders?.length
+        ? { allowedProviders: [...data.allowedProviders] }
+        : {}),
+      ...(data.runtimeContext ? { runtimeContext: data.runtimeContext } : {}),
+      ...(data.model ? { model: data.model } : {}),
+      ...(data.enableCriticReflection !== undefined
+        ? { enableCriticReflection: data.enableCriticReflection }
+        : {}),
+    };
+    return Object.keys(turnContext).length > 0 ? turnContext : undefined;
+  }
+
   private async createCheckpointSafely(
     data: IProcessAiTriggerJobData,
     replyMessageId: string,
@@ -157,6 +176,7 @@ export class CheckpointPauseService {
     failureMessage: string,
   ): Promise<void> {
     const { userId, botUserId, channelId, workspaceId, channelType } = data;
+    const turnContext = this.extractTurnContext(data);
     try {
       await this.checkpoint.create({
         replyMessageId,
@@ -165,6 +185,7 @@ export class CheckpointPauseService {
         channelId,
         workspaceId,
         channelType,
+        ...(turnContext ? { turnContext } : {}),
         ...fields,
       });
     } catch (error) {

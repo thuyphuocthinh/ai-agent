@@ -35,6 +35,7 @@ import {
 import { TrustedRuntimeContextGuard } from '../guards';
 import { BypassTransform } from '../decorators/bypass-transform.decorator';
 import { ChatService } from '../../application/chat.service';
+import type { TurnStream } from '../../../contracts';
 import { UiStreamPresenter } from '../presenters/ui-stream.presenter';
 
 /**
@@ -94,17 +95,38 @@ export class ChatController {
   @ApiOkResponse({ description: 'UI Message Stream tiếp nối sau khi duyệt' })
   @ApiBadRequestResponse({ description: 'Hành động duyệt hoặc ID không hợp lệ' })
   @ApiNotFoundResponse({ description: 'Không tìm thấy session hoặc message checkpoint yêu cầu duyệt' })
-  async approve(@Body() dto: ApproveRequestDto, @Res() res: ServerResponse): Promise<void> {
-    const effectiveCandidateId = dto.selectedCandidateId ?? dto.selectedProvider;
-    const turn = effectiveCandidateId !== undefined
-      ? await this.chatService.approve(
-          dto.sessionId,
-          dto.messageId,
-          dto.action,
-          effectiveCandidateId,
-        )
-      : await this.chatService.approve(dto.sessionId, dto.messageId, dto.action);
+  async approve(
+    @Body() dto: ApproveRequestDto,
+    @Headers('authorization') authHeader: string | undefined,
+    @Res() res: ServerResponse,
+  ): Promise<void> {
+    const turn = await this.dispatchApprove(dto, authHeader);
     await this.streamPresenter.pipe(res, turn);
+  }
+
+  private dispatchApprove(
+    dto: ApproveRequestDto,
+    authHeader: string | undefined,
+  ): Promise<TurnStream> {
+    const effectiveCandidateId = dto.selectedCandidateId ?? dto.selectedProvider;
+    if (authHeader !== undefined) {
+      return this.chatService.approve(
+        dto.sessionId,
+        dto.messageId,
+        dto.action,
+        effectiveCandidateId,
+        authHeader,
+      );
+    }
+    if (effectiveCandidateId !== undefined) {
+      return this.chatService.approve(
+        dto.sessionId,
+        dto.messageId,
+        dto.action,
+        effectiveCandidateId,
+      );
+    }
+    return this.chatService.approve(dto.sessionId, dto.messageId, dto.action);
   }
 
   @Get('stream')

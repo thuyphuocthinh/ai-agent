@@ -57,9 +57,17 @@ export const CACHE = {
   },
   TOOLS: {
     _VER: 'v1',
+    SETTINGS: {
+      SHARED_TTL: TTL.SHORT, // 5 phút cho danh sách tool dùng chung
+      PER_OWNER_TTL: TTL.TINY, // 60 giây cho danh sách tool tách riêng theo caller/owner
+    },
     KEYS: {
       LIST: (version: number): string =>
         `${GLOBAL_PREFIX}:${GLOBAL_VER}:tools:v1:list_v${version}`,
+      TOOL_LIST: (provider: string, ownerKey?: string): string =>
+        ownerKey
+          ? `${GLOBAL_PREFIX}:${GLOBAL_VER}:tools:v1:tool_list:${provider}:${ownerKey}`
+          : `${GLOBAL_PREFIX}:${GLOBAL_VER}:tools:v1:tool_list:${provider}`,
       PROVIDER_HEALTH: (provider: string): string =>
         `${GLOBAL_PREFIX}:${GLOBAL_VER}:tools:v1:health:${provider}`,
     },

@@ -1,7 +1,19 @@
 import { DelegationDto, SupervisorRoundDto } from './supervisor.dto';
 import { ChatHistoryTurnDto } from './message-client.dto';
 import { ToolCallTraceDto } from './react-loop.dto';
+import type { RuntimeContextOptions } from '../session/chat-session.interface';
 import { ECheckpointKind, ECheckpointRiskLevel } from '@agent/core/constants';
+
+/**
+ * Non-secret caller turn configuration persisted across HITL pause/resume.
+ * Transient secrets (e.g. `authHeader`) must NEVER be stored here.
+ */
+export interface CheckpointTurnContext {
+  allowedProviders?: string[];
+  runtimeContext?: RuntimeContextOptions;
+  model?: string;
+  enableCriticReflection?: boolean;
+}
 
 export enum OrchestrationCheckpointStatus {
   PENDING = 'pending',
@@ -46,6 +58,7 @@ export class CreateCheckpointRequestDto {
   remainingSteps?: DelegationDto[];
   engineMode?: string;
   selectedCandidateId?: string;
+  turnContext?: CheckpointTurnContext | null;
 }
 
 // Response cho create()/findPendingByReplyMessageId()/findById()/findExpiredPending()
@@ -69,6 +82,7 @@ export class CheckpointResponseDto {
   toolCalls?: ToolCallTraceDto[];
   remainingSteps: DelegationDto[];
   history: ChatHistoryTurnDto[];
+  turnContext?: CheckpointTurnContext | null;
   status: OrchestrationCheckpointStatus;
   kind: ECheckpointKind;
   riskLevel: ECheckpointRiskLevel | null;

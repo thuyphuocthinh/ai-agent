@@ -51,10 +51,14 @@ describe('ChatController', () => {
 
   beforeEach(() => jest.clearAllMocks());
 
-  const post = (path: string, body: unknown) =>
+  const post = (
+    path: string,
+    body: unknown,
+    extraHeaders?: Record<string, string>,
+  ) =>
     fetch(`${base}${path}`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...extraHeaders },
       body: JSON.stringify(body),
     });
 
@@ -163,6 +167,31 @@ describe('ChatController', () => {
         SESSION,
         '9a8b7c6d-1e2f-4a3b-8c4d-5e6f7a8b9c0d',
         'approve',
+      );
+    });
+
+    it('forwards Authorization header to chatService.approve when provided', async () => {
+      service.approve.mockResolvedValue(
+        finishedTurn([{ type: 'start', messageId: 'm1' }, { type: 'finish', finishReason: 'stop' }]),
+      );
+
+      const response = await post(
+        '/api/approve',
+        {
+          sessionId: SESSION,
+          messageId: '9a8b7c6d-1e2f-4a3b-8c4d-5e6f7a8b9c0d',
+          action: 'approve',
+        },
+        { Authorization: 'Bearer delegation-jwt-123' },
+      );
+
+      expect(response.status).toBe(200);
+      expect(service.approve).toHaveBeenCalledWith(
+        SESSION,
+        '9a8b7c6d-1e2f-4a3b-8c4d-5e6f7a8b9c0d',
+        'approve',
+        undefined,
+        'Bearer delegation-jwt-123',
       );
     });
 

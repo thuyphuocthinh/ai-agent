@@ -40,7 +40,10 @@ describe('ApprovalExecutionService', () => {
     claimExecution: jest.fn(),
     markToolExecuted: jest.fn(),
   };
-  const mockMcpClient = { callTool: jest.fn() };
+  const mockMcpClient = {
+    callTool: jest.fn(),
+    runWithAuth: jest.fn((_auth: string | undefined, fn: () => Promise<unknown>) => fn()),
+  };
   const mockCancellation = {
     startTurn: jest.fn(),
     isCancelled: jest.fn().mockResolvedValue(false),
@@ -65,6 +68,9 @@ describe('ApprovalExecutionService', () => {
     mockMessageClient.updateMessage.mockResolvedValue(undefined);
     mockMessageClient.tryUpdateMessage.mockResolvedValue(undefined);
     mockAgentStream.emitStep.mockResolvedValue(undefined);
+    mockMcpClient.runWithAuth.mockImplementation(
+      (_auth: string | undefined, fn: () => Promise<unknown>) => fn(),
+    );
     mockCheckpoint.claimExecution.mockResolvedValue({ claimed: true });
     mockCheckpoint.markToolExecuted.mockResolvedValue(undefined);
     mockSupervisor.getAvailableAgents.mockResolvedValue([]);
@@ -213,10 +219,13 @@ describe('ApprovalExecutionService', () => {
         {
           userId: 'user-1',
           channelId: 'channel-1',
+          conversationId: 'channel-1',
           workspaceId: 'workspace-1',
+          tenantId: 'workspace-1',
           messageId: 'approval-msg-1',
           botUserId: 'bot-1',
           channelType: 'direct',
+          sessionType: undefined,
         },
         'approval-msg-1',
         checkpoint.originalPrompt,
@@ -540,10 +549,13 @@ describe('ApprovalExecutionService', () => {
         {
           userId: 'user-1',
           channelId: 'channel-1',
+          conversationId: 'channel-1',
           workspaceId: 'workspace-1',
+          tenantId: 'workspace-1',
           messageId: 'clarification-msg-1',
           botUserId: 'bot-1',
           channelType: 'direct',
+          sessionType: undefined,
         },
         'clarification-msg-1',
         'lưu thông tin này lại giúp tôi',
@@ -561,6 +573,52 @@ describe('ApprovalExecutionService', () => {
         content: 'Đã lưu vào Notion.',
         toolCalls: [],
       });
+    });
+
+    it('wraps clarification resume inside toolProvider.runWithAuth and restores turnContext + authHeader', async () => {
+      mockCheckpoint.findById.mockResolvedValue({
+        ...clarificationCheckpoint,
+        turnContext: {
+          allowedProviders: ['notion'],
+          runtimeContext: { timezone: 'Asia/Ho_Chi_Minh' },
+          model: 'deepseek-chat',
+          enableCriticReflection: true,
+        },
+      });
+      const agents = [
+        { provider: 'notion', label: 'Notion', description: 'desc' },
+        { provider: 'google_docs', label: 'Google Docs', description: 'desc' },
+      ];
+      mockSupervisor.getAvailableAgents.mockResolvedValue(agents);
+      mockTurnResolver.continueRounds.mockResolvedValue({ content: 'done' });
+
+      await service.processApprovalJob({
+        checkpointId: 'checkpoint-2',
+        userId: 'user-1',
+        authHeader: 'Bearer clarify-token-999',
+      });
+
+      expect(mockMcpClient.runWithAuth).toHaveBeenCalledWith(
+        'Bearer clarify-token-999',
+        expect.any(Function),
+      );
+      expect(mockTurnResolver.continueRounds).toHaveBeenCalledWith(
+        expect.objectContaining({
+          authHeader: 'Bearer clarify-token-999',
+          allowedProviders: ['notion'],
+          runtimeContext: { timezone: 'Asia/Ho_Chi_Minh' },
+          model: 'deepseek-chat',
+          enableCriticReflection: true,
+        }),
+        'clarification-msg-1',
+        'lưu thông tin này lại giúp tôi',
+        [{ provider: 'notion', label: 'Notion', description: 'desc' }],
+        [],
+        [],
+        [],
+        { agent: 'notion', task: 'lưu thông tin này lại' },
+        undefined,
+      );
     });
 
     it('accuracy_problem.md mục 9.2 — forwards the checkpoint remainingSteps (B, C after the ambiguous step) into continueRounds() so they are not lost', async () => {
