@@ -154,3 +154,46 @@ export function buildToolExecutionErrorMessage(
   );
 }
 
+/**
+ * Nhắc model khi gọi lặp lại cùng tham số đã thành công ở cache — giữ nguyên kết quả nhưng tránh lặp tiếp.
+ */
+export function buildCachedRepeatFeedText(
+  displayName: string,
+  cachedFeedText: string,
+): string {
+  return (
+    `[KẾT QUẢ TỪ CACHE — ĐÃ THÀNH CÔNG TRƯỚC ĐÓ]: Thao tác "${displayName}" với đúng tham số này đã chạy thành công ở bước trước. Không gọi lại thao tác y hệt; hãy dùng kết quả bên dưới để chuyển sang công cụ tiếp theo hoặc trả lời người dùng.\n\n` +
+    cachedFeedText
+  );
+}
+
+/**
+ * Chỉ dẫn gắn sau khi compute.run_python chạy thành công (exitCode=0) để tránh chạy thừa lần 2.
+ */
+export function buildComputeSuccessNextStepNote(): string {
+  return '\n[CHỈ DẪN BƯỚC TIẾP]: run_python đã hoàn tất (exitCode=0). Nếu dữ liệu/file output đã tạo xong, hãy chuyển ngay sang bước tiếp theo (như batch_update_values, upload_artifact_file hoặc trả lời người dùng) — KHÔNG gọi lại run_python chỉ để đọc hoặc in lại file vừa xuất.';
+}
+
+/**
+ * Thông báo chặn khi compute.run_python bị gọi liên tiếp vượt ngưỡng dù đã thành công trước đó.
+ */
+export function buildComputeConsecutiveLimitMessage(
+  maxRuns: number,
+  otherToolNames: readonly string[],
+): string {
+  const nextTools =
+    otherToolNames.length > 0
+      ? `Hãy chuyển sang dùng công cụ tiếp theo (${otherToolNames.join(', ')}) hoặc tổng hợp kết quả trả lời người dùng ngay.`
+      : 'Hãy tổng hợp kết quả hiện có và trả lời ngay cho người dùng.';
+  return `[DỪNG LẶP PYTHON SANDBOX]: Sandbox Python đã thực thi thành công ${maxRuns} lần liên tiếp mà chưa chuyển sang bước tiếp theo. Không chạy thêm run_python nữa. ${nextTools}`;
+}
+
+/**
+ * Thông báo chặn khi LLM gọi lại một hành động destructive đã được user phê duyệt & chạy xong trong turn.
+ */
+export function buildApprovedActionDuplicateBlockedMessage(
+  displayName: string,
+): string {
+  return `[ĐÃ DUYỆT VÀ THỰC THI TRƯỚC ĐÓ]: Hành động "${displayName}" đã được người dùng phê duyệt và thực thi thành công trên cùng đối tượng trong phiên hiện tại. TUYỆT ĐỐI KHÔNG lặp lại hoặc yêu cầu duyệt lại thao tác này; hãy chuyển sang bước tiếp theo còn lại (nếu có công cụ phù hợp) hoặc tổng hợp kết quả hoàn thành trả lời người dùng ngay.`;
+}
+

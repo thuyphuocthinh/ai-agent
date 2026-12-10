@@ -1,5 +1,7 @@
 import { Injectable, Logger, Optional } from '@nestjs/common';
+import { DEFAULT_DEV_USER_ID } from '../../constants';
 import { McpAuthClientService } from '../../infrastructure/tools/mcp/mcp-auth-client.service';
+import { McpCatalogClientService } from '../../infrastructure/tools/mcp/mcp-catalog-client.service';
 import { NativeToolRegistryService } from '../../infrastructure/tools/native/native-tool-registry.service';
 import { ProviderStatusDto } from '../../contracts/dtos/mcp-auth.dto';
 import {
@@ -17,7 +19,8 @@ interface ProviderMetadata {
   fields?: IntegrationFormFieldDto[];
 }
 
-export const DEFAULT_INTEGRATION_OWNER_ID = 'default_user';
+// Dùng chung DEFAULT_DEV_USER_ID để token OAuth lưu từ Playground khớp trực tiếp với AgentDiscoveryService lúc chat.
+export const DEFAULT_INTEGRATION_OWNER_ID = DEFAULT_DEV_USER_ID;
 
 export const INTEGRATION_PROVIDER_METADATA: Record<string, ProviderMetadata> = {
   github: {
@@ -29,6 +32,11 @@ export const INTEGRATION_PROVIDER_METADATA: Record<string, ProviderMetadata> = {
     name: 'Google Sheets',
     type: 'oauth2',
     description: 'Truy vấn, trích xuất và cập nhật dữ liệu bảng tính Google Sheets',
+  },
+  google_drive: {
+    name: 'Google Drive',
+    type: 'oauth2',
+    description: 'Tải file dữ liệu nguồn và xuất báo cáo/file lỗi lên Google Drive',
   },
   slack: {
     name: 'Slack',
@@ -77,23 +85,44 @@ export class IntegrationsService {
     private readonly mcpAuthClient: McpAuthClientService,
     @Optional()
     private readonly nativeToolRegistry?: NativeToolRegistryService,
+    @Optional()
+    private readonly catalogClient?: McpCatalogClientService,
   ) {}
 
   async getStatuses(ownerId: string = DEFAULT_INTEGRATION_OWNER_ID): Promise<IntegrationStatusItemDto[]> {
-    const authStatuses = await this.mcpAuthClient.getConnectionStatus(ownerId).catch((err: unknown) => {
-      const message = err instanceof Error ? err.message : String(err);
-      this.logger.warn(`Failed to retrieve connection statuses from mcp_auth for ${ownerId}: ${message}`);
-      return [] as ProviderStatusDto[];
-    });
+    const [authStatuses, catalogProviders] = await Promise.all([
+      this.mcpAuthClient.getConnectionStatus(ownerId).catch((err: unknown) => {
+        const message = err instanceof Error ? err.message : String(err);
+        this.logger.warn(`Failed to retrieve connection statuses from mcp_auth for ${ownerId}: ${message}`);
+        return [] as ProviderStatusDto[];
+      }),
+      this.catalogClient
+        ? this.catalogClient.getProviders().catch(() => [])
+        : Promise.resolve([]),
+    ]);
 
     const statusMap = new Map<string, ProviderStatusDto>(
       authStatuses.map((s): [string, ProviderStatusDto] => [s.provider_id, s]),
     );
 
+    const metadataByProvider = new Map<string, ProviderMetadata>(
+      Object.entries(INTEGRATION_PROVIDER_METADATA),
+    );
+    for (const item of catalogProviders) {
+      if (item.authType === 'system') continue;
+      const fallback = metadataByProvider.get(item.id);
+      metadataByProvider.set(item.id, {
+        name: item.label || fallback?.name || item.id,
+        type: item.authType === 'form' ? 'form' : 'oauth2',
+        description: item.description || fallback?.description || '',
+        ...(fallback?.fields ? { fields: fallback.fields } : {}),
+      });
+    }
+
     const result: IntegrationStatusItemDto[] = [];
 
-    // 1. Static MCP & Form Providers
-    for (const [providerId, meta] of Object.entries(INTEGRATION_PROVIDER_METADATA)) {
+    // 1. Static MCP & Form Providers (ưu tiên metadata từ mcp_server /providers)
+    for (const [providerId, meta] of metadataByProvider.entries()) {
       const authInfo = statusMap.get(providerId);
       result.push({
         providerId,

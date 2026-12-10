@@ -85,6 +85,7 @@ export const AUDIT_STORE = Symbol.for('AUDIT_STORE');
 export const IDEMPOTENCY_STORE = Symbol.for('IDEMPOTENCY_STORE');
 export const ESCALATION_STORE = Symbol.for('ESCALATION_STORE');
 export const POLICY_CONFIG_LOADER = Symbol.for('POLICY_CONFIG_LOADER');
+export const USER_CONNECTION_RESOLVER = Symbol.for('USER_CONNECTION_RESOLVER');
 
 export interface ISecurityConfig {
   autoApprovalThreshold: number;

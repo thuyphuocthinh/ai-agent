@@ -127,7 +127,14 @@ Các bước:
     name: 'ETL nạp dữ liệu lớn bảo toàn mẫu Google Sheet',
     description:
       'Quy trình trích xuất dữ liệu lớn từ SQL/CRM/File và nạp vào Google Sheet theo mẫu có sẵn mà không làm hỏng công thức hoặc gây lỗi Rate-Limit HTTP 429.',
-    tools: ['read_query', 'get_sheet_structure', 'run_python', 'batch_update_values'],
+    tools: [
+      'read_query',
+      'download_drive_file_to_artifacts',
+      'get_sheet_structure',
+      'run_python',
+      'batch_update_values',
+      'upload_artifact_file',
+    ],
     tags: ['etl', 'google sheets', 'bảo toàn công thức', 'dữ liệu lớn', 'batch update', 'sql'],
     metadata: {
       autoLoad: true,
@@ -137,6 +144,7 @@ Các bước:
         'chuyển dữ liệu lớn vào Sheet tự động',
         'ETL dữ liệu vào Google Sheet bảo toàn template',
         'đọc dữ liệu đơn hàng từ bảng orders_large',
+        'đối soát hoặc làm sạch file CSV XLSX đưa lên Google Sheet',
       ],
     },
     instructions: `# Quy trình ETL nạp dữ liệu lớn vào Google Sheet (Bảo toàn template & công thức)
@@ -144,49 +152,25 @@ Các bước:
 Khi xử lý tác vụ trích xuất dữ liệu lớn và nạp vào Google Sheet, BẮT BUỘC tuân thủ 5 bước nghiêm ngặt sau:
 
 1. BƯỚC 1 - KIỂM TRA MẪU (Template Inspection):
-   - Luôn gọi \`get_sheet_structure\` trước tiên để lấy metadata: headers, \`firstEmptyRowIndex\`, và danh sách các cột chứa công thức tính toán (\`protectedFormulaColumns\`).
-   - Ghi nhớ các cột công thức (ví dụ: cột VAT, Tổng tiền) để KHÔNG ghi đè giá trị tĩnh vào các cột này.
+   - Luôn gọi \`get_sheet_structure\` trước tiên để nắm tổng quan cấu trúc thật: \`sheetId\`, \`headerRowIndex\`, \`writableColumns\`, \`protectedFormulaColumns\`, \`firstEmptyRowIndex\`, \`totalFooterRowIndex\`, \`merges\` và \`dataValidation\`.
+   - Ghi nhớ \`writableColumns\` vs \`protectedFormulaColumns\` để KHÔNG bao giờ ghi đè công thức, và lưu ý \`totalFooterRowIndex\` để không ghi đè dòng TỔNG CỘNG.
 
-2. BƯỚC 2 - TRÍCH XUẤT DỮ LIỆU NGUỒN TỪ SQL DATABASE:
-   - Khi nguồn dữ liệu là bảng dữ liệu (như \`orders_large\`, \`customers\`, v.v.), BẮT BUỘC dùng tool SQL \`read_query\` (ví dụ: \`SELECT * FROM orders_large\`), KHÔNG gọi nhầm sang tool đọc Google Sheets.
-   - Nếu dữ liệu lớn (>50KB), hệ thống sẽ tự động lưu ra file tạm an toàn và trả về envelope dạng:
-     \`{"status":"saved_to_tmp","filename":"source_read_query.json","containerPath":"/tmp/artifacts/{turnId}/source_read_query.json",...}\`
-   - Đọc kỹ \`containerPath\` và mẫu 2 bản ghi để nắm bắt cấu trúc dữ liệu.
+2. BƯỚC 2 - THU THẬP DỮ LIỆU NGUỒN (SQL / File đính kèm / Google Drive):
+   - Nếu user đính kèm file (\`[ATTACHED_FILES]\`): lấy đúng \`containerPath\` và \`turnId\` có sẵn trong ngữ cảnh.
+   - Nếu file nguồn nằm trên Google Drive: gọi \`download_drive_file_to_artifacts\` (kèm \`turnId\`) để tải file \`.csv\`/\`.xlsx\` vào \`/tmp/artifacts/{turnId}/\`.
+   - Nếu nguồn là SQL database: gọi \`read_query\`; nếu dữ liệu >50KB, hệ thống sẽ xuất envelope \`containerPath\` tại \`/tmp/artifacts/{turnId}/\`.
 
-3. BƯỚC 3 - CHUYỂN ĐỔI BẰNG SANDBOX (Python Compute):
+3. BƯỚC 3 - KHẢO SÁT & CHUYỂN ĐỔI BẰNG SANDBOX (Python Compute — 1 LẦN DUY NHẤT):
    - KHÔNG bao giờ tự render toàn bộ mảng dữ liệu khổng lồ vào ngữ cảnh hội thoại.
-   - Sử dụng tool \`run_python\` để chạy script trong Docker Sandbox cách ly:
-     \`\`\`python
-     import json
-
-     source_path = '/tmp/artifacts/{turnId}/source_read_query.json'
-     output_path = '/tmp/artifacts/{turnId}/transformed_matrix.json'
-
-     with open(source_path, 'r', encoding='utf-8') as f:
-         records = json.load(f)
-
-     # Chỉ trích xuất các cột tương ứng theo headers (bỏ qua cột công thức)
-     matrix = [[r['id'], r['customer'], r['total']] for r in records]
-
-     with open(output_path, 'w', encoding='utf-8') as f:
-         json.dump(matrix, f)
-
-     print(f"TRANSFORMED_{len(matrix)}_ROWS")
-     \`\`\`
-   - Script BẮT BUỘC phải ghi ma trận 2D kết quả ra file \`transformed_matrix.json\` trên thư mục tạm.
+   - Dựa vào \`Preview\` có sẵn ở \`[ATTACHED_FILES]\` (hoặc cấu trúc cột từ \`get_sheet_structure\`), gộp đọc + chuẩn hóa ngày tháng/tiền tệ/trùng lặp + tách dòng lỗi ra \`/tmp/artifacts/{turnId}/error_rows.csv\` + xuất ma trận 2D chỉ gồm các cột \`writableColumns\` ra \`/tmp/artifacts/{turnId}/transformed_matrix.json\` + \`print()\` tóm tắt (số dòng hợp lệ, danh sách \`order_id\` lỗi + lý do, \`head(3)\`) TRONG ĐÚNG **1 LẦN** gọi \`run_python\` duy nhất.
+   - Khi \`run_python\` đã chạy thành công (\`exitCode: 0\`), chuyển ngay sang Bước 4 (\`batch_update_values\`); TUYỆT ĐỐI KHÔNG gọi lại \`run_python\` chỉ để đọc hay in lại \`error_rows.csv\` / \`transformed_matrix.json\`.
 
 4. BƯỚC 4 - CẬP NHẬT NGUYÊN TỬ (Atomic Batch Update):
-   - Gọi tool \`batch_update_values\` TRONG ĐÚNG 1 LẦN DUY NHẤT:
-     \`\`\`json
-     {
-       "spreadsheetId": "sheet_prices",
-       "range": "Giá!A2",
-       "payloadFilePath": "transformed_matrix.json"
-     }
-     \`\`\`
+   - Gọi \`batch_update_values\` TRONG ĐÚNG 1 LẦN DUY NHẤT với \`spreadsheetId\`, \`sheetName\`, \`startRow: firstEmptyRowIndex\`, \`payloadFilePath: "transformed_matrix.json"\`, \`turnId\`, \`writableColumns\`, và truyền thêm \`insertBeforeRow: totalFooterRowIndex\` + \`sheetId\` nếu phía dưới có dòng TỔNG CỘNG.
    - Tuyệt đối KHÔNG gọi cập nhật từng dòng hoặc từng ô lẻ tẻ để tránh lỗi Rate-Limit HTTP 429 và quá tải API.
 
-5. BƯỚC 5 - TỔNG KẾT THÂN THIỆN:
+5. BƯỚC 5 - XUẤT FILE LỖI (NẾU CÓ) & TỔNG KẾT:
+   - Nếu \`error_rows.csv\` được tạo ra ở Bước 3, gọi \`upload_artifact_file\` để đẩy lên Google Drive và gửi link \`webViewLink\` cho người dùng.
    - Sau khi hoàn thành cập nhật, hãy trả lời người dùng bằng câu trả lời tự nhiên, thân thiện bằng tiếng Việt, thông báo rõ số dòng/cột đã cập nhật và trạng thái hoàn thành.
    - Tuyệt đối KHÔNG trả về chuỗi JSON thô từ tool.`,
   },

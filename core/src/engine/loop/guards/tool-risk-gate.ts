@@ -1,6 +1,7 @@
 import { Logger } from '@nestjs/common';
 import {
   EXECUTE_WRITE_QUERY_TOOL,
+  NATIVE_TOOL_PROVIDER,
   SQL_SERVER_PROVIDER,
   SYSTEM_MCP_PROVIDERS,
 } from '@agent/core/constants';
@@ -125,9 +126,12 @@ export class ToolRiskGate {
     const provider = this.resolveProvider(name);
     const requiredScopes =
       toolDef?.requiredScopes ?? toolDef?.annotations?.requiredScopes ?? [];
-    const defaultAuthType = SYSTEM_MCP_PROVIDERS.includes(
-      provider as (typeof SYSTEM_MCP_PROVIDERS)[number],
-    )
+    const isSystemProvider =
+      provider === NATIVE_TOOL_PROVIDER ||
+      SYSTEM_MCP_PROVIDERS.includes(
+        provider as (typeof SYSTEM_MCP_PROVIDERS)[number],
+      );
+    const defaultAuthType = isSystemProvider
       ? EProviderAuthType.SYSTEM
       : EProviderAuthType.OAUTH2;
     const authType =

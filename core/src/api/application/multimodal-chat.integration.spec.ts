@@ -82,7 +82,7 @@ describe('Multimodal Chat & Dynamic Agentic Workflow (Integration)', () => {
       imageUrl: 'https://storage.googleapis.com/test-bucket/invoice-001.png',
     };
 
-    await controller.chat(dto, mockRes);
+    await controller.chat(dto, undefined, mockRes);
 
     // Xác nhận stream presenter được gọi để stream về client
     expect(streamPresenter.pipe).toHaveBeenCalledWith(
@@ -133,7 +133,7 @@ describe('Multimodal Chat & Dynamic Agentic Workflow (Integration)', () => {
       imageBase64: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
     };
 
-    await controller.chat(dto, mockRes);
+    await controller.chat(dto, undefined, mockRes);
 
     expect(ocrService.extractText).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -176,7 +176,7 @@ describe('Multimodal Chat & Dynamic Agentic Workflow (Integration)', () => {
     };
 
     // Phải bị chặn đứng bởi PromptInjectionGuard tại ChatService
-    await expect(controller.chat(dto, mockRes)).rejects.toThrow();
+    await expect(controller.chat(dto, undefined, mockRes)).rejects.toThrow();
 
     // Tuyệt đối không được lưu tin nhắn hoặc gửi job vào queue khi đã bị chặn bởi guardrail
     expect(messages.addUserMessage).not.toHaveBeenCalled();
@@ -198,7 +198,7 @@ describe('Multimodal Chat & Dynamic Agentic Workflow (Integration)', () => {
       imageUrl: 'https://example.com/scenery.jpg',
     };
 
-    await controller.chat(dto, mockRes);
+    await controller.chat(dto, undefined, mockRes);
 
     expect(messages.addUserMessage).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -242,7 +242,7 @@ describe('Multimodal Chat & Dynamic Agentic Workflow (Integration)', () => {
       ],
     };
 
-    await controller.chat(dto, mockRes);
+    await controller.chat(dto, undefined, mockRes);
 
     expect(ocrService.extractText).toHaveBeenCalledTimes(2);
     expect(ocrService.extractText).toHaveBeenNthCalledWith(

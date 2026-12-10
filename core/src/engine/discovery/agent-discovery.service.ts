@@ -8,6 +8,7 @@ import { AGENT_REGISTRY } from '../../infrastructure/tools/dynamic/agents.regist
 import { AvailableAgentDto } from '../../contracts/dtos/supervisor.dto';
 import { CachedService } from '../../infrastructure/redis/cached.service';
 import { McpAuthClientService } from '../../infrastructure/tools/mcp/mcp-auth-client.service';
+import { McpCatalogClientService } from '../../infrastructure/tools/mcp/mcp-catalog-client.service';
 import { DynamicProviderService } from '../../infrastructure/tools/dynamic/dynamic-provider.service';
 import { buildDynamicAgentDescription } from '../supervisor/utils/supervisor-guidance-prompt.util';
 
@@ -26,6 +27,7 @@ export class AgentDiscoveryService {
     private readonly mcpAuthClient: McpAuthClientService,
     private readonly dynamicProviderDb: DynamicProviderService,
     private readonly cachedService: CachedService,
+    private readonly catalogClient: McpCatalogClientService,
   ) {}
 
   /**
@@ -72,22 +74,36 @@ export class AgentDiscoveryService {
     userId: string,
     _workspaceId?: string,
   ): Promise<AvailableAgentDto[]> {
-    // 1. Static MCP Agents
-    const statuses = await this.mcpAuthClient.getConnectionStatus(userId);
+    const [statuses, dynamicEntities, catalogMap] = await Promise.all([
+      this.mcpAuthClient.getConnectionStatus(userId),
+      this.dynamicProviderDb.getProvidersByUser(userId),
+      this.catalogClient.getProviderMap(),
+    ]);
+
+    // 1. Static MCP Agents (ưu tiên metadata từ mcp_server /providers)
     const staticAgents: AvailableAgentDto[] = statuses
       .filter(
         (status) =>
-          status.is_connected && AGENT_REGISTRY[status.provider_id]?.endpoint,
+          status.is_connected &&
+          (AGENT_REGISTRY[status.provider_id]?.endpoint ||
+            catalogMap.has(status.provider_id)),
       )
-      .map((status) => ({
-        provider: status.provider_id,
-        label: AGENT_REGISTRY[status.provider_id].label,
-        description: PROVIDER_DESCRIPTIONS[status.provider_id] ?? '',
-      }));
+      .map((status) => {
+        const catalogEntry = catalogMap.get(status.provider_id);
+        return {
+          provider: status.provider_id,
+          label:
+            catalogEntry?.label ||
+            AGENT_REGISTRY[status.provider_id]?.label ||
+            status.provider_id,
+          description:
+            catalogEntry?.description ||
+            PROVIDER_DESCRIPTIONS[status.provider_id] ||
+            '',
+        };
+      });
 
     // 2. Dynamic OpenAPI Agents
-    const dynamicEntities =
-      await this.dynamicProviderDb.getProvidersByUser(userId);
     const dynamicAgents: AvailableAgentDto[] = dynamicEntities.map((entity) => ({
       provider: entity.id,
       label: entity.name,
@@ -96,19 +112,42 @@ export class AgentDiscoveryService {
         buildDynamicAgentDescription(entity.name, entity.specUrl),
     }));
 
-    // 3. System Utility Agents (Compute/Code sandbox)
-    const systemAgents = this.getSystemAgents();
+    // 3. System Utility Agents (Compute/Code sandbox + system providers)
+    const systemAgents = this.getSystemAgents(catalogMap);
 
     return [...staticAgents, ...systemAgents, ...dynamicAgents];
   }
 
-  private getSystemAgents(): AvailableAgentDto[] {
-    return SYSTEM_MCP_PROVIDERS
-      .filter((provider) => Boolean(AGENT_REGISTRY[provider]?.endpoint))
-      .map((provider) => ({
-        provider,
-        label: AGENT_REGISTRY[provider].label,
-        description: PROVIDER_DESCRIPTIONS[provider] ?? '',
-      }));
+  private getSystemAgents(
+    catalogMap: ReadonlyMap<
+      string,
+      { label: string; description: string; authType: string }
+    >,
+  ): AvailableAgentDto[] {
+    const systemProviders = new Set<string>(SYSTEM_MCP_PROVIDERS);
+    for (const [id, entry] of catalogMap.entries()) {
+      if (entry.authType === 'system') {
+        systemProviders.add(id);
+      }
+    }
+
+    return Array.from(systemProviders)
+      .filter(
+        (provider) =>
+          Boolean(AGENT_REGISTRY[provider]?.endpoint) ||
+          catalogMap.has(provider),
+      )
+      .map((provider) => {
+        const catalogEntry = catalogMap.get(provider);
+        return {
+          provider,
+          label:
+            catalogEntry?.label ||
+            AGENT_REGISTRY[provider]?.label ||
+            provider,
+          description:
+            catalogEntry?.description || PROVIDER_DESCRIPTIONS[provider] || '',
+        };
+      });
   }
 }

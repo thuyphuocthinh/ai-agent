@@ -2,6 +2,7 @@ import { ChatHistoryTurnDto } from './message-client.dto';
 import { EStepExecutionStatus } from '@agent/core/constants';
 import { PersonaDto } from './supervisor.dto';
 import { IClarificationQuestion } from '../engine/clarification.types';
+import type { CompletedApprovedCall } from '../engine/tool-execution.types';
 import type { RuntimeContextOptions } from '../session/chat-session.interface';
 
 export class RunReactLoopRequestDto {
@@ -55,6 +56,10 @@ export class RunReactLoopRequestDto {
   // Transient Authorization header forwarded to downstream MCP tools for the active turn.
   authHeader?: string;
   runtimeContext?: RuntimeContextOptions;
+  // Các tool calls đã chạy ở vòng trước khi tạm dừng HITL (truyền lại để seed cache & tránh gọi trùng).
+  priorToolCalls?: ToolCallTraceDto[];
+  // Các tool destructive đã được người dùng duyệt & thực thi thành công trong turn hiện tại.
+  completedApprovedCalls?: CompletedApprovedCall[];
 }
 
 export class ToolCallTraceDto {

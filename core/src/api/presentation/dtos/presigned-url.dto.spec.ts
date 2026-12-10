@@ -58,4 +58,18 @@ describe('PresignedUrlRequestDto validation', () => {
     });
     expect(errors).toContain('expiresInSeconds');
   });
+
+  it('accepts valid request with supported .csv and .xlsx MIME types', async () => {
+    for (const contentType of [
+      'text/csv',
+      'application/csv',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    ]) {
+      const errors = await errorsOf({
+        filename: 'orders.xlsx',
+        contentType,
+      });
+      expect(errors).toEqual([]);
+    }
+  });
 });

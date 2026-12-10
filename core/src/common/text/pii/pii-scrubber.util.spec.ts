@@ -52,4 +52,54 @@ MIIEpAIBAAKCAQEA3...
     const scrubbed = PiiScrubberUtil.scrub(data) as any;
     expect(scrubbed.key).toBe('[PRIVATE_KEY_REDACTED]');
   });
+
+  it('preserves numeric IDs (sheetId 9-10 digits) and technical ID keys while parsing JSON cleanly', () => {
+    const jsonPayload = JSON.stringify({
+      tabs: [
+        { sheetId: 705800044, title: 'Danh_Muc_SKU' },
+        { sheetId: 1161824058, title: 'Bao_Cao_Doi_Soat' },
+      ],
+      turnId: '01a25f18-5788-712d-8936-37818b6ebcce',
+      note: 'Call +84 912 345 678 or 123-45-6789',
+    });
+
+    const parsed = JSON.parse(PiiScrubberUtil.scrubTextOrJson(jsonPayload)) as {
+      tabs: { sheetId: number; title: string }[];
+      turnId: string;
+      note: string;
+    };
+
+    expect(parsed.tabs[0].sheetId).toBe(705800044);
+    expect(parsed.tabs[1].sheetId).toBe(1161824058);
+    expect(parsed.turnId).toBe('01a25f18-5788-712d-8936-37818b6ebcce');
+    expect(parsed.note).toBe('Call [PHONE_REDACTED] or ***-**-****');
+    expect((PiiScrubberUtil.scrub({ mobile: '0912345678' }) as { mobile: string }).mobile).toBe('[PHONE_REDACTED]');
+  });
+
+  it('keeps working data strings intact under secretsOnly mode while still redacting credentials/tokens', () => {
+    const payload = JSON.stringify({
+      stdout: "('DH-2026-0001', '0826-441-582', '+84 929 218 732', 'john@a.com')",
+      token: 'secret-token-value',
+      apiKey: 'sk-abc',
+    });
+
+    const parsed = JSON.parse(
+      PiiScrubberUtil.scrubTextOrJson(payload, { secretsOnly: true }),
+    ) as Record<string, string>;
+
+    expect(parsed.stdout).toContain('0826-441-582');
+    expect(parsed.stdout).toContain('+84 929 218 732');
+    expect(parsed.token).toBe('[REDACTED_BY_SECURITY_GATE]');
+    expect(parsed.apiKey).toBe('[REDACTED_BY_SECURITY_GATE]');
+
+    // Không match vắt ngang 2 cột trong bảng pandas (phone + 3 spaces + year) thành thẻ tín dụng giả
+    const tableOut = JSON.stringify({
+      stdout: '0 DH-2026-0001 HOANG AN 0826-441-582   2026-12-06 website',
+    });
+    const parsedTable = JSON.parse(
+      PiiScrubberUtil.scrubTextOrJson(tableOut, { secretsOnly: true }),
+    ) as { stdout: string };
+    expect(parsedTable.stdout).toContain('0826-441-582   2026-12-06');
+    expect(parsedTable.stdout).not.toContain('****-****-****');
+  });
 });

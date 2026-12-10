@@ -48,8 +48,6 @@ import { CONVERSATION_COMPACTION_REPOSITORY } from './contracts/memory/conversat
 import { PrismaConversationHistorySearchRepository } from './infrastructure/database/adapters/prisma-conversation-history-search.repository';
 import { CONVERSATION_HISTORY_SEARCH_REPOSITORY } from './contracts/memory/conversation-history-search.interface';
 import { ConversationCompactionService } from './engine/orchestrator/context/conversation-compaction.service';
-import { GoogleSheetsStructureTool } from './infrastructure/tools/native/google-sheets-structure.tool';
-import { GoogleSheetsBatchUpdateTool } from './infrastructure/tools/native/google-sheets-batch-update.tool';
 import { CheckpointCleanupService } from './engine/hitl/checkpoint-cleanup.service';
 import { ResilienceModule } from './infrastructure/resilience/resilience.module';
 import { ToolsInfrastructureModule } from './infrastructure/tools/tools-infrastructure.module';
@@ -57,6 +55,7 @@ import { StorageModule } from './infrastructure/storage';
 import { ObservabilityModule } from './infrastructure/observability/observability.module';
 import { EmbeddingModule } from './infrastructure/embedding/embedding.module';
 import { AgentCancellationService } from './engine/cancellation/agent-cancellation.service';
+import { TurnArtifactStagingService } from './engine/orchestrator/turn/turn-artifact-staging.service';
 import { TurnResolverService } from './engine/orchestrator/turn/turn-resolver.service';
 import { ExecutionEngineRegistryService } from './engine/orchestrator/engines/execution-engine-registry.service';
 import { DeterministicSingleRunner } from './engine/orchestrator/engines/deterministic/deterministic-single.runner';
@@ -208,10 +207,9 @@ import { SecurityModule } from './security';
     ReadSkillTool,
     ReadConversationArtifactTool,
     SearchConversationHistoryTool,
-    GoogleSheetsStructureTool,
-    GoogleSheetsBatchUpdateTool,
     PrismaTriggerClaimService,
     AgentCancellationService,
+    TurnArtifactStagingService,
     TurnResolverService,
     SubAgentSpawnerService,
     DeterministicSingleRunner,

@@ -15,6 +15,7 @@ import { AvailableAgentDto } from '../../../contracts/dtos/supervisor.dto';
 import { MemoryManagerService } from '../../../memory/memory-manager.service';
 import { EMessageRole, ORCHESTRATION_CONSTANTS } from '../../../constants';
 import { IStreamSink } from '../../../contracts';
+import { ApprovalRequiredError } from '../../loop/errors/approval-required.error';
 
 describe('AutonomousEngine', () => {
   let engine: AutonomousEngine;
@@ -536,6 +537,133 @@ describe('AutonomousEngine — HITL resume turnContext & authHeader (AC-14 & AC-
         },
         model: 'deepseek-chat',
         enableCriticReflection: true,
+      }),
+      undefined,
+    );
+  });
+
+  it('Frontline ReAct pauseForApproval lưu pendingTask rỗng và resume không bị nhầm sang Supervisor dù supervisor/streamSink/memoryManager đều có', async () => {
+    const reactLoop = {
+      run: jest
+        .fn()
+        .mockRejectedValueOnce(
+          new ApprovalRequiredError(
+            { provider: 'google_sheets', name: 'batch_update_values', args: { spreadsheetId: 'sheet-1' } },
+            [{ tool: 'compute.run_python', status: 'success', argsPreview: '{}', resultPreview: 'ok' } as never],
+          ),
+        )
+        .mockResolvedValueOnce({
+          answer: 'Đã nạp xong vào Google Sheet và tải error_rows.csv.',
+          toolCalls: [],
+        }),
+    };
+    const cancellation = { isCancelled: jest.fn().mockResolvedValue(false) };
+    const checkpointPause = {
+      pauseForApproval: jest.fn().mockResolvedValue({ content: '' }),
+      pauseForClarification: jest.fn(),
+    };
+    const metrics = { incrementBehaviorSignal: jest.fn() };
+    const supervisor = {
+      getAvailableAgents: jest.fn().mockResolvedValue([
+        { provider: 'compute', label: 'Compute', description: 'Python' },
+        { provider: 'google_sheets', label: 'Sheets', description: 'Sheets' },
+      ]),
+      decideNextAction: jest.fn(),
+    };
+    const streamSink = { emitStep: jest.fn().mockResolvedValue(undefined) };
+    const memoryManager = { loadMemoryBlock: jest.fn(), buildSynthesisContext: jest.fn() };
+    const toolProvider = {
+      callTool: jest.fn().mockResolvedValue({
+        content: [{ type: 'text', text: '{"updatedRows":42}' }],
+        isError: false,
+      }),
+    };
+
+    const frontlineEngine = new AutonomousEngine(
+      reactLoop as never,
+      cancellation as never,
+      checkpointPause as never,
+      metrics as never,
+      undefined,
+      supervisor as never,
+      streamSink as never,
+      memoryManager as never,
+      toolProvider as never,
+    );
+
+    await frontlineEngine.execute({
+      data: {
+        userId: 'user-1',
+        channelId: 'conv-1',
+        conversationId: 'conv-1',
+        workspaceId: 'ws-1',
+        messageId: 'msg-1',
+        channelType: 'web',
+        sessionType: 'single',
+      },
+      replyMessageId: 'reply-1',
+      prompt: 'Làm sạch CSV và nạp lên Google Sheet',
+      agents: [
+        { provider: 'compute', label: 'Compute', description: 'Python' },
+        { provider: 'google_sheets', label: 'Sheets', description: 'Sheets' },
+      ],
+      history: [],
+    });
+
+    expect(checkpointPause.pauseForApproval).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: 'user-1' }),
+      'Làm sạch CSV và nạp lên Google Sheet',
+      [],
+      expect.any(Array),
+      [],
+      expect.objectContaining({
+        task: '',
+        approvalRequired: expect.objectContaining({
+          provider: 'google_sheets',
+          name: 'batch_update_values',
+        }),
+      }),
+      [],
+      EExecutionEngineMode.AUTONOMOUS,
+    );
+
+    const legacyCheckpointWithPendingTask = {
+      id: 'cp-react-autonomous',
+      replyMessageId: 'reply-1',
+      userId: 'user-1',
+      botUserId: 'bot-1',
+      channelId: 'conv-1',
+      conversationId: 'conv-1',
+      workspaceId: 'ws-1',
+      channelType: 'web',
+      sessionType: 'single',
+      originalPrompt: 'Làm sạch CSV và nạp lên Google Sheet',
+      pendingTool: { provider: 'google_sheets', name: 'batch_update_values', args: { spreadsheetId: 'sheet-1' } },
+      pendingTask: 'Làm sạch CSV và nạp lên Google Sheet',
+      roundsSoFar: [],
+      remainingSteps: [],
+      toolCalls: [],
+      history: [],
+      kind: 'approval',
+      engineMode: EExecutionEngineMode.AUTONOMOUS,
+    };
+
+    const resumed = await frontlineEngine.resume(legacyCheckpointWithPendingTask as never, {
+      authHeader: 'Bearer jwt-token',
+    });
+
+    expect(resumed.content).toBe('Đã nạp xong vào Google Sheet và tải error_rows.csv.');
+    expect(toolProvider.callTool).toHaveBeenCalledWith(
+      expect.objectContaining({
+        provider: 'google_sheets',
+        name: 'batch_update_values',
+      }),
+    );
+    expect(supervisor.decideNextAction).not.toHaveBeenCalled();
+    expect(reactLoop.run).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        prompt: expect.stringContaining('batch_update_values'),
+        authHeader: 'Bearer jwt-token',
       }),
       undefined,
     );

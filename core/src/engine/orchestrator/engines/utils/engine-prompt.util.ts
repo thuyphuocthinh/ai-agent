@@ -1,7 +1,64 @@
 // Thông báo dùng chung của các execution engine (single agent, pipeline, dynamic supervisor).
+import { EStepExecutionStatus } from '@agent/core/constants';
+import type { ToolCallTraceDto } from '../../../../contracts/dtos/react-loop.dto';
 
 // Số ký tự tối đa của kết quả tool đưa vào prompt tiếp tục sau khi duyệt.
 const FOLLOW_UP_RESULT_MAX_CHARS = 1500;
+const PRIOR_STEP_PREVIEW_MAX_CHARS = 1200;
+const PRIOR_STEP_HEAD_CHARS = 400;
+const PRIOR_STEP_TAIL_CHARS = 750;
+const PRIOR_ARTIFACTS_MAX_CHARS = 900;
+
+function compactHeadTail(
+  text: string,
+  maxChars: number,
+  headChars: number,
+  tailChars: number,
+): string {
+  if (text.length <= maxChars) return text;
+  const omitted = text.length - headChars - tailChars;
+  return `${text.slice(0, headChars)} ...[cắt ${omitted} ký tự]... ${text.slice(-tailChars)}`;
+}
+
+function formatPriorStepPreview(rawPreview: string | undefined): string {
+  const trimmed = (rawPreview ?? '').trim();
+  if (!trimmed) return '';
+
+  if (trimmed.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(trimmed) as {
+        stdout?: unknown;
+        stderr?: unknown;
+        artifacts?: unknown;
+      };
+      if (parsed && typeof parsed === 'object' && ('stdout' in parsed || 'artifacts' in parsed)) {
+        const parts: string[] = [];
+        if (typeof parsed.stdout === 'string' && parsed.stdout.trim()) {
+          parts.push(
+            `stdout=${compactHeadTail(parsed.stdout.trim(), 900, 250, 600)}`,
+          );
+        }
+        if (Array.isArray(parsed.artifacts) && parsed.artifacts.length > 0) {
+          const artifactsJson = JSON.stringify(parsed.artifacts);
+          parts.push(`artifacts=${artifactsJson.slice(0, PRIOR_ARTIFACTS_MAX_CHARS)}`);
+        }
+        if (typeof parsed.stderr === 'string' && parsed.stderr.trim()) {
+          parts.push(`stderr=${compactHeadTail(parsed.stderr.trim(), 250, 100, 120)}`);
+        }
+        if (parts.length > 0) return parts.join(' | ');
+      }
+    } catch {
+      // Không phải JSON hoàn chỉnh — dùng Head+Tail thường
+    }
+  }
+
+  return compactHeadTail(
+    trimmed,
+    PRIOR_STEP_PREVIEW_MAX_CHARS,
+    PRIOR_STEP_HEAD_CHARS,
+    PRIOR_STEP_TAIL_CHARS,
+  );
+}
 
 // Prompt của lượt chạy lại sau khi người dùng chọn ứng viên ở bước làm rõ.
 export function buildClarifiedPrompt(
@@ -19,13 +76,32 @@ export function buildApprovalFollowUpPrompt(input: {
   provider: string;
   toolName: string;
   resultText: string;
+  priorToolCalls?: readonly ToolCallTraceDto[];
 }): string {
-  const { originalPrompt, provider, toolName, resultText } = input;
+  const { originalPrompt, provider, toolName, resultText, priorToolCalls } = input;
+  const completedPriorLines = (priorToolCalls ?? [])
+    .filter((tc) => tc.status === EStepExecutionStatus.SUCCESS)
+    .map((tc) => {
+      const preview = formatPriorStepPreview(tc.resultPreview);
+      return `  • ${tc.tool} (ĐÃ XONG)${preview ? `: ${preview}` : ''}`;
+    });
+
+  const priorSection =
+    completedPriorLines.length > 0
+      ? [
+          '',
+          '[CÁC BƯỚC ĐÃ HOÀN TẤT TRƯỚC KHI DUYỆT]:',
+          ...completedPriorLines,
+          '  (Nếu bước còn lại thiếu công cụ/tích hợp trong danh sách hiện có, hãy báo rõ cho người dùng biết thay vì chạy lại các bước cũ.)',
+        ]
+      : [];
+
   return [
     '[BỐI CẢNH TIẾN ĐỘ THỰC THI]:',
     `- Yêu cầu gốc: "${originalPrompt}"`,
     `- Hành động rủi ro "${provider}.${toolName}" ĐÃ ĐƯỢC NGƯỜI DÙNG PHÊ DUYỆT VÀ ĐÃ THỰC THI THÀNH CÔNG trên hệ thống.`,
     `- Kết quả thực thi thực tế: ${resultText.slice(0, FOLLOW_UP_RESULT_MAX_CHARS)}`,
+    ...priorSection,
     '',
     '[CHỈ DẪN TIẾP TỤC]:',
     `1. TUYỆT ĐỐI KHÔNG gọi lại hành động "${toolName}" hoặc các bước đã hoàn tất trước đó (dữ liệu đã được ghi nhận trên hệ thống).`,

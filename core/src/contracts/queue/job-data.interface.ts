@@ -1,6 +1,12 @@
 import { EJobName } from '../../constants/queue.constant';
 import type { RuntimeContextOptions } from '../session/chat-session.interface';
 
+export interface ITurnAttachmentRef {
+  url: string;
+  name?: string;
+  mimeType?: string;
+}
+
 export interface IProcessAiTriggerJobData {
   userId: string;
   conversationId?: string;
@@ -28,6 +34,8 @@ export interface IProcessAiTriggerJobData {
   model?: string;
   /** Optional trusted critic reflection toggle per turn. */
   enableCriticReflection?: boolean;
+  /** Optional user-attached files staged into turn artifact workspace (/tmp/artifacts/{turnId}/). */
+  attachedFiles?: ITurnAttachmentRef[];
 }
 
 export interface IProcessApprovalJobData {
@@ -49,5 +57,5 @@ export type TJobData = {
   [EJobName.PROCESS_AI_TRIGGER]: IProcessAiTriggerJobData;
   [EJobName.PROCESS_APPROVAL]: IProcessApprovalJobData;
   [EJobName.UPDATE_DYNAMIC_PROVIDER_TOKEN]: IUpdateDynamicProviderTokenJobData;
-  [key: string]: any;
+  [key: string]: unknown;
 };

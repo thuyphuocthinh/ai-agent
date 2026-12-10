@@ -550,6 +550,56 @@ describe('ToolCallExecutor', () => {
       expect(mockArtifactStore.save).not.toHaveBeenCalled();
     });
 
+    it('auto-populates args.turnId from dto.messageId only when tool inputSchema declares turnId and arg is omitted', async () => {
+      const { executor } = createExecutor({
+        mcpTools: [
+          {
+            name: 'compute__run_python',
+            description: 'run python',
+            inputSchema: {
+              type: 'object',
+              properties: { code: { type: 'string' }, turnId: { type: 'string' } },
+            },
+          } as McpToolDto,
+        ],
+      });
+      mockMcpClient.callTool
+        .mockResolvedValueOnce({
+          content: [{ type: 'text', text: '{"stdout":"ok"}' }],
+          isError: false,
+        })
+        .mockResolvedValueOnce({
+          content: [{ type: 'text', text: '{"stdout":"ok2"}' }],
+          isError: false,
+        });
+
+      await executor.run([
+        { id: 'call-py-1', name: 'compute__run_python', args: { code: 'print(1)' } },
+        {
+          id: 'call-py-2',
+          name: 'compute__run_python',
+          args: { code: 'print(2)', turnId: 'explicit-turn' },
+        },
+      ]);
+
+      expect(mockMcpClient.callTool).toHaveBeenNthCalledWith(
+        1,
+        expect.objectContaining({
+          name: 'compute__run_python',
+          args: { code: 'print(1)', turnId: 'reply-msg-1' },
+        }),
+        expect.anything(),
+      );
+      expect(mockMcpClient.callTool).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({
+          name: 'compute__run_python',
+          args: { code: 'print(2)', turnId: 'explicit-turn' },
+        }),
+        expect.anything(),
+      );
+    });
+
     it('forwards conversationId in ToolContext (3rd arg) when calling read_conversation_artifact (AC-15)', async () => {
       const { executor } = createExecutor();
       await executor.run([
@@ -568,6 +618,195 @@ describe('ToolCallExecutor', () => {
         expect.anything(),
         { conversationId: 'channel-1' },
       );
+    });
+  });
+
+  describe('compute.run_python single-shot & loop guard', () => {
+    it('chặn gọi compute.run_python liên tiếp quá MAX_CONSECUTIVE_COMPUTE_SUCCESS_RUNS khi exitCode=0', async () => {
+      mockMcpClient.callTool.mockResolvedValue({
+        content: [
+          {
+            type: 'text',
+            text: JSON.stringify({ stdout: 'ok', stderr: '', exitCode: 0, timedOut: false }),
+          },
+        ],
+        isError: false,
+      });
+
+      const { executor } = createExecutor({
+        dto: { ...baseDto, provider: 'compute' },
+        mcpTools: [
+          { name: 'run_python', description: '', inputSchema: {} },
+          { name: 'get_sheet_structure', description: '', inputSchema: {} },
+        ],
+      });
+
+      const r1 = await executor.run([{ name: 'run_python', args: { code: 'print(1)' } }]);
+      expect(r1[0].content).toContain('[CHỈ DẪN BƯỚC TIẾP]');
+
+      // Lặp đúng tham số cũ lấy từ cache cũng có nhắc chuyển bước
+      const r1Dup = await executor.run([{ name: 'run_python', args: { code: 'print(1)' } }]);
+      expect(r1Dup[0].content).toContain('[KẾT QUẢ TỪ CACHE');
+
+      await executor.run([{ name: 'run_python', args: { code: 'print(2)' } }]);
+      await executor.run([{ name: 'run_python', args: { code: 'print(2b)' } }]);
+
+      // Lần thứ 5 liên tiếp bị chặn trước khi gọi sandbox (sau MAX=4 lần thành công)
+      const r5Blocked = await executor.run([{ name: 'run_python', args: { code: 'print(3)' } }]);
+      expect(r5Blocked[0].content).toContain('[DỪNG LẶP PYTHON SANDBOX]');
+      expect(mockMcpClient.callTool).toHaveBeenCalledTimes(3);
+      expect(executor.getToolCalls()[4].status).toBe('error');
+
+      // Chuyển sang tool khác thành công -> reset bộ đếm để dùng tiếp nếu cần
+      await executor.run([{ name: 'get_sheet_structure', args: { spreadsheetId: 's1' } }]);
+      const r5 = await executor.run([{ name: 'run_python', args: { code: 'print(4)' } }]);
+      expect(r5[0].content).toContain('[CHỈ DẪN BƯỚC TIẾP]');
+    });
+
+    it('reset bộ đếm nếu compute.run_python trả exitCode != 0 (cho phép LLM tự sửa lỗi script)', async () => {
+      mockMcpClient.callTool
+        .mockResolvedValueOnce({
+          content: [{ type: 'text', text: JSON.stringify({ stdout: '', stderr: '', exitCode: 0 }) }],
+          isError: false,
+        })
+        .mockResolvedValueOnce({
+          content: [{ type: 'text', text: JSON.stringify({ stdout: '', stderr: '', exitCode: 0 }) }],
+          isError: false,
+        })
+        .mockResolvedValueOnce({
+          content: [{ type: 'text', text: JSON.stringify({ stdout: '', stderr: 'SyntaxError', exitCode: 1 }) }],
+          isError: false,
+        })
+        .mockResolvedValueOnce({
+          content: [{ type: 'text', text: JSON.stringify({ stdout: 'fixed', stderr: '', exitCode: 0 }) }],
+          isError: false,
+        });
+
+      const { executor } = createExecutor({
+        dto: { ...baseDto, provider: 'compute' },
+        mcpTools: [{ name: 'run_python', description: '', inputSchema: {} }],
+      });
+
+      await executor.run([{ name: 'run_python', args: { code: 'step1' } }]);
+      await executor.run([{ name: 'run_python', args: { code: 'step2' } }]);
+      const failed = await executor.run([{ name: 'run_python', args: { code: 'bad(' } }]);
+      expect(failed[0].content).not.toContain('[CHỈ DẪN BƯỚC TIẾP]');
+
+      const fixed = await executor.run([{ name: 'run_python', args: { code: 'fixed' } }]);
+      expect(fixed[0].content).toContain('[CHỈ DẪN BƯỚC TIẾP]');
+      expect(mockMcpClient.callTool).toHaveBeenCalledTimes(4);
+    });
+  });
+
+  describe('HITL resume priorToolCalls & completedApprovedCalls guard', () => {
+    it('chặn gọi lại tool destructive đã duyệt trên cùng đối tượng dù đổi tham số phụ (VD batch_update_values đổi startRow)', async () => {
+      const { executor } = createExecutor({
+        dto: {
+          ...baseDto,
+          provider: 'google_sheets',
+          completedApprovedCalls: [
+            {
+              tool: 'google_sheets.batch_update_values',
+              argsPreview: JSON.stringify({
+                spreadsheetId: 'sheet-123',
+                sheetName: 'Sheet1',
+                startRow: 4,
+                payloadFilePath: 'transformed_matrix.json',
+              }),
+            },
+          ],
+        },
+        mcpTools: [
+          {
+            name: 'batch_update_values',
+            description: '',
+            inputSchema: {},
+            annotations: { destructiveHint: true },
+          },
+        ],
+        riskGate: { isDestructive: jest.fn().mockReturnValue(true) },
+      });
+
+      const res = await executor.run([
+        {
+          name: 'batch_update_values',
+          args: {
+            spreadsheetId: 'sheet-123',
+            sheetName: 'Sheet1',
+            startRow: 46,
+            payloadFilePath: 'transformed_matrix.json',
+          },
+        },
+      ]);
+
+      expect(res[0].content).toContain('[ĐÃ DUYỆT VÀ THỰC THI TRƯỚC ĐÓ]');
+      expect(mockMcpClient.callTool).not.toHaveBeenCalled();
+      expect(executor.getToolCalls()[0].status).toBe('error');
+    });
+
+    it('vẫn cho phép gọi cùng tool destructive nhưng khác đối tượng đích (VD post_message sang kênh #dev sau khi #ops đã duyệt)', async () => {
+      const { executor } = createExecutor({
+        dto: {
+          ...baseDto,
+          provider: 'slack',
+          completedApprovedCalls: [
+            {
+              tool: 'slack.post_message',
+              argsPreview: JSON.stringify({ channel: '#ops', text: 'Done A' }),
+            },
+          ],
+        },
+        mcpTools: [
+          {
+            name: 'post_message',
+            description: '',
+            inputSchema: {},
+            annotations: { destructiveHint: true },
+          },
+        ],
+        riskGate: { isDestructive: jest.fn().mockReturnValue(true) },
+      });
+
+      // Kênh #ops trùng đích -> bị chặn không xin duyệt lại
+      const resOps = await executor.run([
+        { name: 'post_message', args: { channel: '#ops', text: 'Done A again' } },
+      ]);
+      expect(resOps[0].content).toContain('[ĐÃ DUYỆT VÀ THỰC THI TRƯỚC ĐÓ]');
+
+      // Kênh #dev khác đích -> đi tiếp vào quy trình duyệt HITL bình thường
+      await expect(
+        executor.run([
+          { name: 'post_message', args: { channel: '#dev', text: 'Done B' } },
+        ]),
+      ).rejects.toThrow();
+    });
+
+    it('tái dùng kết quả priorToolCalls đã chạy thành công trước HITL mà không gọi lại MCP', async () => {
+      const { executor } = createExecutor({
+        dto: {
+          ...baseDto,
+          provider: 'google_sheets',
+          priorToolCalls: [
+            {
+              tool: 'google_sheets.get_sheet_structure',
+              status: 'success' as never,
+              argsPreview: 'sheet-123',
+              resultPreview: '{"writableColumns":["A","B"],"firstEmptyRowIndex":4}',
+            },
+          ],
+        },
+        mcpTools: [
+          { name: 'get_sheet_structure', description: '', inputSchema: {} },
+        ],
+      });
+
+      const res = await executor.run([
+        { name: 'get_sheet_structure', args: { spreadsheetId: 'sheet-123' } },
+      ]);
+
+      expect(res[0].content).toContain('[KẾT QUẢ TỪ CACHE — ĐÃ THÀNH CÔNG TRƯỚC ĐÓ]');
+      expect(res[0].content).toContain('writableColumns');
+      expect(mockMcpClient.callTool).not.toHaveBeenCalled();
     });
   });
 });

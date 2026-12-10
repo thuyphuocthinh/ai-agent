@@ -18,6 +18,7 @@ import {
   ValidatorConstraint,
   type ValidatorConstraintInterface,
 } from 'class-validator';
+import { ATTACHMENT_CONSTANTS } from '@agent/core/constants';
 import { Trim } from '../../../common/decorators/trim.decorator';
 import type { RuntimeAttributeValue } from '../../../contracts/session/chat-session.interface';
 
@@ -153,6 +154,25 @@ export class ChatRequestDto {
     },
   )
   images?: string[];
+
+  @ApiPropertyOptional({
+    description: `Danh sách tối đa ${ATTACHMENT_CONSTANTS.MAX_FILES_PER_TURN} đường dẫn URL file đính kèm (.csv, .xlsx) đã upload qua Storage API.`,
+    example: ['http://localhost:3000/api/storage/local/attachments/orders.csv'],
+    type: [String],
+  })
+  @IsOptional()
+  @IsArray({ message: 'files phải là một mảng chuỗi URL' })
+  @ArrayMaxSize(ATTACHMENT_CONSTANTS.MAX_FILES_PER_TURN, {
+    message: `Tối đa chỉ được gửi ${ATTACHMENT_CONSTANTS.MAX_FILES_PER_TURN} file trong một lượt yêu cầu`,
+  })
+  @IsUrl(
+    { require_protocol: true, protocols: ['http', 'https'], require_tld: false },
+    {
+      each: true,
+      message: 'Mỗi phần tử trong files phải là một URL hợp lệ bắt đầu bằng http:// hoặc https://',
+    },
+  )
+  files?: string[];
 
   @ApiPropertyOptional({
     description: 'Kênh hội thoại (web, api, telegram, slack). Mặc định là web.',

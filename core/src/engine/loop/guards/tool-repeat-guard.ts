@@ -6,6 +6,37 @@ export class ToolRepeatGuard {
     string,
     { resultPreview: string; feedText: string }
   >();
+  private readonly priorSuccessByPreview = new Map<
+    string,
+    { resultPreview: string; feedText: string }
+  >();
+
+  private priorPreviewKey(toolDisplayName: string, argsPreview: string): string {
+    return `${toolDisplayName}::${argsPreview}`;
+  }
+
+  seedPriorCall(
+    toolDisplayName: string,
+    argsPreview: string,
+    resultPreview: string,
+  ): void {
+    const key = this.priorPreviewKey(toolDisplayName, argsPreview);
+    if (!this.priorSuccessByPreview.has(key)) {
+      this.priorSuccessByPreview.set(key, {
+        resultPreview,
+        feedText: resultPreview || 'Đã thực thi thành công trước đó.',
+      });
+    }
+  }
+
+  getSeededPriorSuccess(
+    toolDisplayName: string,
+    argsPreview: string,
+  ): { resultPreview: string; feedText: string } | undefined {
+    return this.priorSuccessByPreview.get(
+      this.priorPreviewKey(toolDisplayName, argsPreview),
+    );
+  }
 
   recordAttempt(signature: string): number {
     const attempts = (this.attempts.get(signature) ?? 0) + 1;

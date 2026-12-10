@@ -160,4 +160,24 @@ describe('ArtifactTmpManagerService', () => {
       expect(fs.existsSync(newTurnDir)).toBe(true);
     });
   });
+
+  describe('saveBinaryFile and readRawFile', () => {
+    it('saves binary Buffer into sanitized turn dir and reads exact bytes back', async () => {
+      const payload = Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00]);
+      const savedPath = await service.saveBinaryFile('turn-bin-1', 'orders.xlsx', payload);
+
+      expect(fs.existsSync(savedPath)).toBe(true);
+      const loaded = await service.readRawFile('turn-bin-1', 'orders.xlsx');
+      expect(loaded.equals(payload)).toBe(true);
+    });
+
+    it('blocks path traversal on saveBinaryFile and readRawFile', async () => {
+      await expect(
+        service.saveBinaryFile('turn-bin-2', '../evil.xlsx', Buffer.from('x')),
+      ).rejects.toThrow(/Không được chứa ký tự điều hướng thư mục/);
+      await expect(service.readRawFile('turn-bin-2', 'missing.csv')).rejects.toThrow(
+        /File không tồn tại/,
+      );
+    });
+  });
 });

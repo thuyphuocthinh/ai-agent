@@ -75,7 +75,24 @@ describe('SupervisorService', () => {
   const agentRanking = new AgentRankingService(mockEmbeddingProvider as any);
   const promptBuilder = new SupervisorPromptBuilder(mockMemoryManager as any);
 
+  const savedSupervisorModel = process.env.SUPERVISOR_MODEL;
+  const savedPlanningModel = process.env.SUPERVISOR_PLANNING_MODEL;
+  const savedEvaluateModel = process.env.SUPERVISOR_EVALUATE_MODEL;
+
+  afterAll(() => {
+    const restore = (key: string, value: string | undefined): void => {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    };
+    restore('SUPERVISOR_MODEL', savedSupervisorModel);
+    restore('SUPERVISOR_PLANNING_MODEL', savedPlanningModel);
+    restore('SUPERVISOR_EVALUATE_MODEL', savedEvaluateModel);
+  });
+
   beforeEach(async () => {
+    delete process.env.SUPERVISOR_MODEL;
+    delete process.env.SUPERVISOR_PLANNING_MODEL;
+    delete process.env.SUPERVISOR_EVALUATE_MODEL;
     mockLlmFactory.resolve.mockReturnValue({
       strategy: mockStrategy,
       model: ORCHESTRATION_CONSTANTS.SUPERVISOR_MODEL,

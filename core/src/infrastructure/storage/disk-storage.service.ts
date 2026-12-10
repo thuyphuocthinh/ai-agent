@@ -3,6 +3,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { pipeline } from 'stream/promises';
 import { Readable } from 'stream';
+import { ATTACHMENT_CONSTANTS } from '@agent/core/constants';
 import {
   Injectable,
   NotFoundException,
@@ -29,6 +30,7 @@ const COMMON_MIME_TYPES: Readonly<Record<string, string>> = {
   pdf: 'application/pdf',
   json: 'application/json',
   txt: 'text/plain',
+  ...ATTACHMENT_CONSTANTS.MIME_BY_EXTENSION,
 };
 
 @Injectable()

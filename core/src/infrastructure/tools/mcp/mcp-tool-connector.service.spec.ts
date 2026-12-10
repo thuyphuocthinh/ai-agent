@@ -190,5 +190,56 @@ describe('Tool Connectors', () => {
         delete AGENT_REGISTRY[sharedProvider];
       });
     });
+
+    describe('scrubToolResult JSON & provider awareness', () => {
+      it('preserves sheetId 9-10 digit integers for google_sheets and preserves phone samples for compute', async () => {
+        const connectorWithPrivate = connector as unknown as {
+          scrubToolResult: (
+            result: { content: { type: string; text: string }[]; isError: boolean },
+            provider: string,
+          ) => { content: { type: string; text: string }[] };
+        };
+
+        const sheetsRes = connectorWithPrivate.scrubToolResult(
+          {
+            isError: false,
+            content: [
+              {
+                type: 'text',
+                text: JSON.stringify({
+                  sheets: [
+                    { sheetId: 705800044, title: 'Danh_Muc_SKU' },
+                    { sheetId: 1161824058, title: 'Bao_Cao_Doi_Soat' },
+                  ],
+                }),
+              },
+            ],
+          },
+          'google_sheets',
+        );
+        const parsedSheets = JSON.parse(sheetsRes.content[0].text);
+        expect(parsedSheets.sheets[0].sheetId).toBe(705800044);
+        expect(parsedSheets.sheets[1].sheetId).toBe(1161824058);
+
+        const computeRes = connectorWithPrivate.scrubToolResult(
+          {
+            isError: false,
+            content: [
+              {
+                type: 'text',
+                text: JSON.stringify({
+                  stdout: "row=('0826-441-582', '+84 929 218 732')\n",
+                  exitCode: 0,
+                }),
+              },
+            ],
+          },
+          'compute',
+        );
+        const parsedCompute = JSON.parse(computeRes.content[0].text);
+        expect(parsedCompute.stdout).toContain('0826-441-582');
+        expect(parsedCompute.stdout).toContain('+84 929 218 732');
+      });
+    });
   });
 });

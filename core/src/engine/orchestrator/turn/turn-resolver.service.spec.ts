@@ -2320,5 +2320,68 @@ describe('TurnResolverService (Plan-and-Execute, xem accuracy.md)', () => {
         }),
       );
     });
+
+    it('appends staged attachment block into prompt before routing & execution when TurnArtifactStagingService is present', async () => {
+      const mockEngine = {
+        id: 'autonomous',
+        execute: jest.fn().mockResolvedValue({ content: 'ok', toolCalls: [] }),
+        resume: jest.fn(),
+      };
+      const routerMock = {
+        route: jest
+          .fn()
+          .mockResolvedValue({ mode: 'autonomous', engineId: 'autonomous' }),
+      };
+      const stagingMock = {
+        stageAndBuildPromptBlock: jest
+          .fn()
+          .mockResolvedValue('[ATTACHED_FILES]\nturnId=reply-staged-1\n- File: "orders.csv"'),
+      };
+      mockSupervisor.getAvailableAgents.mockResolvedValue([]);
+      mockMessageClient.getRecentHistory.mockResolvedValue([]);
+
+      const wiredService = new TurnResolverService(
+        mockMessageClient as never,
+        mockSupervisor as never,
+        mockMemoryManager as never,
+        { get: jest.fn().mockReturnValue(mockEngine) } as never,
+        routerMock as never,
+        undefined,
+        undefined,
+        undefined,
+        stagingMock as never,
+      );
+
+      const jobData = {
+        userId: 'usr-1',
+        channelId: 'ch-1',
+        conversationId: 'ch-1',
+        messageId: 'msg-1',
+        prompt: 'Tổng hợp file đính kèm',
+        attachedFiles: [
+          {
+            url: 'http://localhost:3000/api/storage/local/attachments/orders.csv',
+            name: 'orders.csv',
+          },
+        ],
+      } as IProcessAiTriggerJobData;
+
+      await wiredService.resolveAnswer(jobData, 'reply-staged-1');
+
+      expect(stagingMock.stageAndBuildPromptBlock).toHaveBeenCalledWith(
+        'reply-staged-1',
+        jobData.attachedFiles,
+      );
+      expect(routerMock.route).toHaveBeenCalledWith(
+        expect.objectContaining({
+          prompt: expect.stringContaining('[ATTACHED_FILES]\nturnId=reply-staged-1'),
+        }),
+      );
+      expect(mockEngine.execute).toHaveBeenCalledWith(
+        expect.objectContaining({
+          prompt: expect.stringContaining('[ATTACHED_FILES]\nturnId=reply-staged-1'),
+        }),
+      );
+    });
   });
 });

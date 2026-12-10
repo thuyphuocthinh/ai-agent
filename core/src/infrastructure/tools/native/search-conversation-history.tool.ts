@@ -85,6 +85,8 @@ export class SearchConversationHistoryTool implements INativeTool, OnModuleInit 
       name: this.name,
       description: this.description,
       inputSchema: this.inputSchema,
+      annotations: { readOnlyHint: true },
+      authType: 'SYSTEM',
     };
   }
 

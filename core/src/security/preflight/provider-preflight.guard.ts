@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import type {
   ProviderCapabilityCheckResult,
   UserConnectionProfile,
@@ -7,33 +7,22 @@ import type {
 import {
   EPreflightStatus,
   EProviderAuthType,
+  USER_CONNECTION_RESOLVER,
 } from '../constants/security.constants';
 
 /**
  * Capability-Driven Pre-flight Guard:
- * Kiểm tra tính sẵn sàng của công cụ dựa trên phương thức xác thực (EProviderAuthType).
- * Loại bỏ hoàn toàn danh sách hardcoded provider tĩnh trong Core.
+ * Kiểm tra tính sẵn sàng của công cụ dựa trên phương thức xác thực (EProviderAuthType)
+ * và nguồn xác thực thật qua IUserConnectionResolver (mcp_auth).
  */
 @Injectable()
 export class ProviderPreflightGuard {
   private readonly logger = new Logger(ProviderPreflightGuard.name);
-  private connectionResolver?: IUserConnectionResolver;
 
-  // Các provider mock mặc định sẵn sàng khi chạy chế độ MOCK_TOOLS (Playground / Dev)
-  private readonly MOCK_BUILTIN_PROVIDERS = new Set([
-    'sql_server',
-    'google_mail',
-    'google_sheets',
-    'slack',
-    'github',
-    'kintone',
-    'compute',
-  ]);
-
-  // Mock in-memory lưu trữ cấu hình kết nối khi chạy cục bộ / test
-  private readonly inMemoryConnections = new Map<string, UserConnectionProfile>();
-
-  constructor() {}
+  constructor(
+    @Inject(USER_CONNECTION_RESOLVER)
+    private connectionResolver?: IUserConnectionResolver,
+  ) {}
 
   /**
    * Thiết lập resolver tùy biến từ bên ngoài (Database Repository hoặc OAuth Service).
@@ -43,17 +32,9 @@ export class ProviderPreflightGuard {
   }
 
   /**
-   * Đăng ký nhanh kết nối của người dùng (dùng cho test hoặc in-memory profile).
-   */
-  registerUserConnection(userId: string, profile: UserConnectionProfile): void {
-    const key = `${userId}:${profile.provider.toLowerCase()}`;
-    this.inMemoryConnections.set(key, profile);
-  }
-
-  /**
    * Kiểm tra tính sẵn sàng của Provider và Scopes trước khi agent thực thi tool.
    * - SYSTEM / PUBLIC: Luôn sẵn sàng, không đòi hỏi OAuth của người dùng.
-   * - OAUTH2: Kiểm tra kết nối và scopes trong Token Vault.
+   * - OAUTH2: Kiểm tra kết nối và scopes qua IUserConnectionResolver (mcp_auth).
    * - API_KEY: Kiểm tra cấu hình key hoặc profile kết nối.
    */
   async check(
@@ -76,36 +57,12 @@ export class ProviderPreflightGuard {
       };
     }
 
-    const isMockMode = process.env.MOCK_TOOLS === 'true';
     const profile = await this.resolveProfile(userId, normalizedProvider);
 
     // 2. Kiểm tra tài khoản đã kết nối chưa
-    if (!profile) {
-      if (isMockMode && this.MOCK_BUILTIN_PROVIDERS.has(normalizedProvider)) {
-        return {
-          ready: true,
-          reason: EPreflightStatus.READY,
-          provider: normalizedProvider,
-        };
-      }
-
-      const connectUrl = `/oauth/${normalizedProvider}/connect?userId=${encodeURIComponent(userId)}`;
-
-      this.logger.warn(
-        `Người dùng ${userId} chưa kết nối tới provider "${normalizedProvider}". Cần điều hướng: ${connectUrl}`,
-      );
-
-      return {
-        ready: false,
-        reason: EPreflightStatus.PROVIDER_NOT_CONNECTED,
-        provider: normalizedProvider,
-        connectUrl,
-      };
-    }
-
-    if (!profile.isConnected) {
+    if (!profile || !profile.isConnected) {
       const connectUrl =
-        profile.connectUrl ||
+        profile?.connectUrl ||
         `/oauth/${normalizedProvider}/connect?userId=${encodeURIComponent(userId)}`;
 
       this.logger.warn(
@@ -120,9 +77,9 @@ export class ProviderPreflightGuard {
       };
     }
 
-    // 3. Kiểm tra các OAuth Scopes bắt buộc
-    if (requiredScopes.length > 0) {
-      const granted = new Set(profile.grantedScopes || []);
+    // 3. Kiểm tra các OAuth Scopes bắt buộc (khi resolver cung cấp grantedScopes)
+    if (requiredScopes.length > 0 && profile.grantedScopes !== undefined) {
+      const granted = new Set(profile.grantedScopes);
       const missingScopes = requiredScopes.filter((scope) => !granted.has(scope));
 
       if (missingScopes.length > 0) {
@@ -177,10 +134,9 @@ export class ProviderPreflightGuard {
     userId: string,
     provider: string,
   ): Promise<UserConnectionProfile | null> {
-    if (this.connectionResolver) {
-      return this.connectionResolver.getUserConnection(userId, provider);
+    if (!this.connectionResolver) {
+      return null;
     }
-    const key = `${userId}:${provider}`;
-    return this.inMemoryConnections.get(key) || null;
+    return this.connectionResolver.getUserConnection(userId, provider);
   }
 }

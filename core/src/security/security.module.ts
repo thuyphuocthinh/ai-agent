@@ -11,6 +11,7 @@ import {
   AUDIT_STORE,
   ESCALATION_STORE,
   IDEMPOTENCY_STORE,
+  USER_CONNECTION_RESOLVER,
 } from './constants/security.constants';
 import { InMemoryAuditStore } from './adapters/in-memory-audit.store';
 import { InMemoryIdempotencyStore } from './adapters/in-memory-idempotency.store';
@@ -24,14 +25,17 @@ import {
   RECEIPT_CHAIN_ENGINE,
 } from './constants/receipt.constants';
 import { DatabaseModule } from '../infrastructure/database/database.module';
+import { ToolsInfrastructureModule } from '../infrastructure/tools/tools-infrastructure.module';
+import { McpAuthConnectionResolver } from './preflight/mcp-auth-connection.resolver';
 import { IndirectPromptInjectionGuard } from './guardrails/indirect-prompt-injection.guard';
 import { INDIRECT_INJECTION_GUARD } from './constants/indirect-injection.constants';
 
 @Module({
-  imports: [DatabaseModule],
+  imports: [DatabaseModule, ToolsInfrastructureModule],
   providers: [
     PromptInjectionGuard,
     IndirectPromptInjectionGuard,
+    McpAuthConnectionResolver,
     ProviderPreflightGuard,
     BusinessPolicyEngine,
     PolicyCorpusService,
@@ -70,11 +74,17 @@ import { INDIRECT_INJECTION_GUARD } from './constants/indirect-injection.constan
       provide: ESCALATION_STORE,
       useClass: InMemoryEscalationStore,
     },
+    {
+      provide: USER_CONNECTION_RESOLVER,
+      useExisting: McpAuthConnectionResolver,
+    },
   ],
   exports: [
     PromptInjectionGuard,
     IndirectPromptInjectionGuard,
     INDIRECT_INJECTION_GUARD,
+    McpAuthConnectionResolver,
+    USER_CONNECTION_RESOLVER,
     ProviderPreflightGuard,
     BusinessPolicyEngine,
     PolicyCorpusService,

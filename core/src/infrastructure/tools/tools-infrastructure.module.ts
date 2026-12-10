@@ -7,6 +7,7 @@ import { EmbeddingModule } from '../embedding/embedding.module';
 import { McpToolConnectorService } from './mcp/mcp-tool-connector.service';
 import { MockToolConnectorService } from './mock/mock-tool-connector.service';
 import { McpAuthClientService } from './mcp/mcp-auth-client.service';
+import { McpCatalogClientService } from './mcp/mcp-catalog-client.service';
 import { OpenApiParserService } from './openapi/openapi-parser.service';
 import { DYNAMIC_PROVIDER_LOADER } from './dynamic/dynamic-tool.interface';
 import { DynamicToolRegistryService } from './dynamic/dynamic-tool-registry.service';
@@ -27,6 +28,7 @@ const MOCK_TOOLS = process.env.MOCK_TOOLS === 'true';
   imports: [DatabaseModule, ResilienceModule, EmbeddingModule, StorageModule],
   providers: [
     McpAuthClientService,
+    McpCatalogClientService,
     OpenApiParserService,
     DynamicToolRegistryService,
     DynamicToolExecutorService,
@@ -62,6 +64,7 @@ const MOCK_TOOLS = process.env.MOCK_TOOLS === 'true';
   exports: [
     TOOL_PROVIDER,
     McpAuthClientService,
+    McpCatalogClientService,
     McpToolConnectorService,
     MockToolConnectorService,
     OpenApiParserService,

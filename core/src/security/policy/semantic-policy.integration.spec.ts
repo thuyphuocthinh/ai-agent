@@ -104,15 +104,14 @@ describe('Semantic Policy RAG & Domain-Agnostic Guardrails Integration Tests', (
     auditStore = new InMemoryAuditStore();
     auditService = new ActionAuditService(auditStore);
 
-    const mockToolConnector = {
-      isProviderConnected: jest.fn(async (_userId: string, provider: string) => provider !== 'unconnected_service'),
-      getOAuthStatus: jest.fn(async (_userId: string, provider: string) => ({
-        connected: provider !== 'unconnected_service',
-        scopes: ['db.read', 'db.write', 'mail.send', 'hr.read'],
+    const mockConnectionResolver = {
+      getUserConnection: jest.fn(async (_userId: string, provider: string) => ({
+        provider,
+        isConnected: provider !== 'unconnected_service',
+        grantedScopes: ['db.read', 'db.write', 'mail.send', 'hr.read'],
       })),
-      getOAuthAuthUrl: jest.fn(async (_userId: string, provider: string) => `https://auth.company.internal/${provider}/login`),
     };
-    preflightGuard = new ProviderPreflightGuard(mockToolConnector as never);
+    preflightGuard = new ProviderPreflightGuard(mockConnectionResolver);
 
     circuitBreaker = {
       run: jest.fn((_key: string, fn: () => Promise<unknown>) => fn()),
@@ -504,11 +503,12 @@ describe('Semantic Policy RAG & Domain-Agnostic Guardrails Integration Tests', (
     });
 
     it('từ chối khi provider OAuth2 thiếu scope quyền hạn bắt buộc', async () => {
-      preflightGuard.registerUserConnection('usr-devops-admin', {
-        userId: 'usr-devops-admin',
-        provider: 'enterprise_core',
-        isConnected: true,
-        grantedScopes: ['db.read'],
+      preflightGuard.setConnectionResolver({
+        getUserConnection: async () => ({
+          provider: 'enterprise_core',
+          isConnected: true,
+          grantedScopes: ['db.read'],
+        }),
       });
 
       const gate = createTestGate(

@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { PROVIDER_DESCRIPTIONS, PROVIDER_LABELS } from '@agent/core/constants';
 import { McpAuthClientService } from '../mcp/mcp-auth-client.service';
+import { McpCatalogClientService } from '../mcp/mcp-catalog-client.service';
 import { McpToolConnectorService } from '../mcp/mcp-tool-connector.service';
 import { AGENT_REGISTRY } from './agents.registry';
 import { ProviderStatusDto } from '../../../contracts/dtos/mcp-auth.dto';
@@ -15,6 +16,7 @@ export class ProviderSummaryService {
     private readonly mcpAuthClient: McpAuthClientService,
     private readonly mcpClient: McpToolConnectorService,
     private readonly dynamicProviderDb: DynamicProviderService,
+    private readonly catalogClient: McpCatalogClientService,
   ) {}
 
   async getProviders(userId: string): Promise<ProviderSummaryDto[]> {
@@ -31,23 +33,27 @@ export class ProviderSummaryService {
   private async buildStaticProviderSummaries(
     statuses: ProviderStatusDto[],
   ): Promise<ProviderSummaryDto[]> {
+    const catalogMap = await this.catalogClient.getProviderMap();
+
     return Promise.all(
       statuses.map(async (status) => {
         const provider = status.provider_id;
+        const catalogEntry = catalogMap.get(provider);
         let tools: ProviderSummaryDto['tools'] = [];
         let resources: ProviderSummaryDto['resources'] = [];
         let prompts: ProviderSummaryDto['prompts'] = [];
 
-        if (AGENT_REGISTRY[provider]?.endpoint) {
+        if (AGENT_REGISTRY[provider]?.endpoint || catalogEntry) {
           try {
             [tools, resources, prompts] = await Promise.all([
               this.mcpClient.getTools(provider),
               this.mcpClient.getResources(provider),
               this.mcpClient.getPrompts(provider),
             ]);
-          } catch (error: any) {
+          } catch (error: unknown) {
+            const msg = error instanceof Error ? error.message : String(error);
             this.logger.warn(
-              `Failed to load MCP tools/resources/prompts for static provider "${provider}": ${error.message}`,
+              `Failed to load MCP tools/resources/prompts for static provider "${provider}": ${msg}`,
             );
             tools = [];
             resources = [];
@@ -57,8 +63,9 @@ export class ProviderSummaryService {
 
         return {
           provider,
-          label: PROVIDER_LABELS[provider] || provider,
-          description: PROVIDER_DESCRIPTIONS[provider] || '',
+          label: catalogEntry?.label || PROVIDER_LABELS[provider] || provider,
+          description:
+            catalogEntry?.description || PROVIDER_DESCRIPTIONS[provider] || '',
           isConnected: status.is_connected,
           connectedAt: status.connected_at,
           tools,
@@ -80,9 +87,9 @@ export class ProviderSummaryService {
         let tools: ProviderSummaryDto['tools'] = [];
         try {
           tools = await this.mcpClient.getTools(entity.id);
-        } catch (error: any) {
+        } catch (error: unknown) {
           this.logger.warn(
-            `Failed to load MCP tools for dynamic provider "${entity.id}": ${error.message}`,
+            `Failed to load MCP tools for dynamic provider "${entity.id}": ${error instanceof Error ? error.message : String(error)}`,
           );
           tools = [];
         }

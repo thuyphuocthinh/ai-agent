@@ -34,6 +34,11 @@ import {
   RunReactLoopRequestDto,
   ToolCallTraceDto,
 } from '../../../contracts/dtos/react-loop.dto';
+import type { CompletedApprovedCall } from '../../../contracts/engine/tool-execution.types';
+import {
+  extractTargetKeyFromArgs,
+  formatArgsPreview,
+} from '../../loop/utils/tool-execution.util';
 import { ExecutedStepDto } from '../../../contracts/dtos/message-client.dto';
 import { SubAgentSpawnerService } from './sub-agent-spawner.service';
 import {
@@ -247,6 +252,15 @@ export class AutonomousEngine implements IExecutionEngine {
     const connectedProviders = effectiveAgents.map((a) => a.provider);
     const primaryProvider = connectedProviders[0] ?? NATIVE_TOOL_PROVIDER;
 
+    const priorToolCallsFromCtx = Array.isArray(context.metadata?.priorToolCalls)
+      ? (context.metadata.priorToolCalls as ToolCallTraceDto[])
+      : undefined;
+    const completedApprovedFromCtx = Array.isArray(
+      context.metadata?.completedApprovedCalls,
+    )
+      ? (context.metadata.completedApprovedCalls as CompletedApprovedCall[])
+      : undefined;
+
     const requestDto: RunReactLoopRequestDto = {
       prompt,
       provider: primaryProvider,
@@ -256,6 +270,12 @@ export class AutonomousEngine implements IExecutionEngine {
       history,
       ...(context.contextSummary ? { contextSummary: context.contextSummary } : {}),
       ...(data.runtimeContext ? { runtimeContext: data.runtimeContext } : {}),
+      ...(priorToolCallsFromCtx && priorToolCallsFromCtx.length > 0
+        ? { priorToolCalls: priorToolCallsFromCtx }
+        : {}),
+      ...(completedApprovedFromCtx && completedApprovedFromCtx.length > 0
+        ? { completedApprovedCalls: completedApprovedFromCtx }
+        : {}),
       model:
         data.model ??
         process.env.DEFAULT_REACT_MODEL ??
@@ -524,7 +544,8 @@ export class AutonomousEngine implements IExecutionEngine {
 
     const approvalNeeded: ApprovalRequiredDelegateResult = {
       approvalRequired: error.pendingTool,
-      task: prompt,
+      // Frontline ReAct không có sub-task Supervisor; ngữ cảnh gốc đã nằm trong originalPrompt.
+      task: '',
       toolCalls,
     };
 
@@ -624,12 +645,17 @@ export class AutonomousEngine implements IExecutionEngine {
       checkpoint.turnContext?.allowedProviders,
     );
 
-    // Nếu checkpoint thuộc về chu trình Supervisor (có pendingTask, roundsSoFar hoặc remainingSteps)
+    // Checkpoint chỉ thuộc chu trình Supervisor khi KHÔNG phải Frontline ReAct (AUTONOMOUS / SINGLE_AGENT)
+    // và mang dữ liệu điều phối của Supervisor (pendingTask, roundsSoFar, remainingSteps hoặc engineMode = dynamic_supervisor).
+    const isFrontlineReActMode =
+      checkpoint.engineMode === EExecutionEngineMode.AUTONOMOUS ||
+      checkpoint.engineMode === EExecutionEngineMode.SINGLE_AGENT;
     const isSupervisorCheckpoint =
-      Boolean(checkpoint.pendingTask) ||
-      Boolean(checkpoint.roundsSoFar && checkpoint.roundsSoFar.length > 0) ||
-      Boolean(checkpoint.remainingSteps && checkpoint.remainingSteps.length > 0) ||
-      checkpoint.engineMode === 'dynamic_supervisor';
+      !isFrontlineReActMode &&
+      (Boolean(checkpoint.pendingTask) ||
+        Boolean(checkpoint.roundsSoFar && checkpoint.roundsSoFar.length > 0) ||
+        Boolean(checkpoint.remainingSteps && checkpoint.remainingSteps.length > 0) ||
+        checkpoint.engineMode === EExecutionEngineMode.DYNAMIC_SUPERVISOR);
 
     if (isSupervisorCheckpoint && this.supervisor && this.streamSink && this.memoryManager) {
       this.logger.log(`[AutonomousEngine] Resume chu trình Dynamic Supervisor cho checkpoint ${checkpoint.id}`);
@@ -782,12 +808,20 @@ export class AutonomousEngine implements IExecutionEngine {
       ...(checkpoint.toolCalls ?? []),
       executedPendingTool,
     ];
+    const completedApprovedCalls: CompletedApprovedCall[] = [
+      {
+        tool: `${pendingTool.provider}.${pendingTool.name}`,
+        argsPreview: formatArgsPreview(pendingTool.args),
+        targetKey: extractTargetKeyFromArgs(pendingTool.args),
+      },
+    ];
 
     const followUpPrompt = buildApprovalFollowUpPrompt({
       originalPrompt: checkpoint.originalPrompt,
       provider: pendingTool.provider,
       toolName: pendingTool.name,
       resultText: toolResultText,
+      priorToolCalls: checkpoint.toolCalls ?? [],
     });
 
     const context: EngineExecutionContext = {
@@ -798,6 +832,7 @@ export class AutonomousEngine implements IExecutionEngine {
       history: checkpoint.history,
       metadata: {
         priorToolCalls,
+        completedApprovedCalls,
       },
     };
 

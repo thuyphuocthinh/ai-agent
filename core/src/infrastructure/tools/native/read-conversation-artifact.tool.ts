@@ -17,13 +17,14 @@ import { nativeToolError, nativeToolJson } from './native-tool-response.util';
 export class ReadConversationArtifactTool implements INativeTool, OnModuleInit {
   readonly name = CONV_ARTIFACT_READ_TOOL_NAME;
   readonly description =
-    'Đọc nội dung file dữ liệu tạm (artifact) đã được lưu trong cuộc hội thoại hiện tại theo filename.';
+    'CHỈ dùng để đọc phân trang các file có tiền tố "artifact_*" đã được hệ thống lưu vào kho hội thoại qua thông báo "saved_to_artifact". KHÔNG dùng cho file trong `/tmp/artifacts/{turnId}/` (như .csv, .xlsx, error_rows.csv, transformed_matrix.json) — các file turn workspace chỉ đọc qua `compute.run_python` hoặc truyền trực tiếp cho tool đích.';
   readonly inputSchema: Record<string, unknown> = {
     type: 'object',
     properties: {
       filename: {
         type: 'string',
-        description: 'Tên file artifact trả về từ thông báo saved_to_artifact.',
+        description:
+          'Tên file có tiền tố "artifact_*" trả về từ thông báo `saved_to_artifact` (KHÔNG truyền tên file hay đường dẫn trong `/tmp/artifacts/{turnId}/`).',
       },
       offsetChars: {
         type: 'number',
@@ -54,6 +55,8 @@ export class ReadConversationArtifactTool implements INativeTool, OnModuleInit {
       name: this.name,
       description: this.description,
       inputSchema: this.inputSchema,
+      annotations: { readOnlyHint: true },
+      authType: 'SYSTEM',
     };
   }
 

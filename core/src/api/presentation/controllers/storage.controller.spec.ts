@@ -77,4 +77,18 @@ describe('StorageController', () => {
     const isBypass = Reflect.getMetadata(BYPASS_TRANSFORM_KEY, controller.getLocalFile);
     expect(isBypass).toBe(true);
   });
+
+  it('ủy quyền createPresignedUrl và upload/get cho file .csv', async () => {
+    const dto = { filename: 'orders.csv', contentType: 'text/csv' };
+    await controller.createPresignedUrl(dto);
+    expect(mockStorageService.createPresignedUploadUrl).toHaveBeenCalledWith(dto);
+
+    const mockRes = { setHeader: jest.fn() } as unknown as ServerResponse;
+    mockStorageService.getFile.mockResolvedValueOnce({
+      buffer: Buffer.from('a,b\n1,2\n'),
+      contentType: 'text/csv',
+    });
+    await controller.getLocalFile('attachments', 'orders.csv', mockRes);
+    expect(mockRes.setHeader).toHaveBeenCalledWith('Content-Type', 'text/csv');
+  });
 });

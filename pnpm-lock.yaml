@@ -167,7 +167,7 @@ importers:
         version: 4.8.4(supports-color@8.1.1)
       speckit-ai:
         specifier: latest
-        version: 2.6.0(supports-color@8.1.1)
+        version: 2.7.0(supports-color@8.1.1)
       uuid:
         specifier: ^13.0.0
         version: 13.0.2
@@ -4539,8 +4539,8 @@ packages:
     resolution: {integrity: sha512-i5uvt8C3ikiWeNZSVZNWcfZPItFQOsYTUAOkcUPGd8DqDy1uOUikjt5dG+uRlwyvR108Fb9DOd4GvXfT0N2/uQ==}
     engines: {node: '>= 12'}
 
-  speckit-ai@2.6.0:
-    resolution: {integrity: sha512-Fou+2StiyNVMXbrvgzHFap3G2N+/dHVwmQrZAYkmqG+7fg19AABQPo9h7oR+s0Sm+ycV4bln+62DOfQNPH47Dw==}
+  speckit-ai@2.7.0:
+    resolution: {integrity: sha512-iMSPClbF3CmrWGKhy7djU0SmfAoEWU+KdDriWHPfMhx08XbKhNL4fk9OEkHVIg7kw+r/HUfVhsKnqbhJVEHfIA==}
     engines: {node: '>=18'}
     hasBin: true
 
@@ -9625,7 +9625,7 @@ snapshots:
 
   source-map@0.7.6: {}
 
-  speckit-ai@2.6.0(supports-color@8.1.1):
+  speckit-ai@2.7.0(supports-color@8.1.1):
     dependencies:
       dotenv: 18.0.8
       express: 5.3.0(supports-color@8.1.1)

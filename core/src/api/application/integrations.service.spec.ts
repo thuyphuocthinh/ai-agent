@@ -1,4 +1,5 @@
-import { IntegrationsService } from './integrations.service';
+import { DEFAULT_DEV_USER_ID } from '../../constants';
+import { DEFAULT_INTEGRATION_OWNER_ID, IntegrationsService } from './integrations.service';
 import { McpAuthClientService } from '../../infrastructure/tools/mcp/mcp-auth-client.service';
 import { NativeToolRegistryService } from '../../infrastructure/tools/native/native-tool-registry.service';
 
@@ -42,6 +43,10 @@ describe('IntegrationsService', () => {
 
       const github = statuses.find((s) => s.providerId === 'github');
       expect(github?.isConnected).toBe(true);
+
+      const drive = statuses.find((s) => s.providerId === 'google_drive');
+      expect(drive?.type).toBe('oauth2');
+      expect(drive?.isConnected).toBe(false);
 
       const sqlServer = statuses.find((s) => s.providerId === 'sql_server');
       expect(sqlServer?.fields?.length).toBeGreaterThan(0);
@@ -101,6 +106,21 @@ describe('IntegrationsService', () => {
 
       expect(mockMcpAuthClient.disconnectProvider).toHaveBeenCalledWith('user-1', 'github');
       expect(res.success).toBe(true);
+    });
+  });
+
+  describe('default owner alignment', () => {
+    it('dùng chung DEFAULT_DEV_USER_ID khi Playground không truyền ownerId', async () => {
+      expect(DEFAULT_INTEGRATION_OWNER_ID).toBe(DEFAULT_DEV_USER_ID);
+
+      await service.getStatuses();
+      expect(mockMcpAuthClient.getConnectionStatus).toHaveBeenCalledWith(DEFAULT_DEV_USER_ID);
+
+      await service.initiate('google_sheets');
+      expect(mockMcpAuthClient.initiateConnect).toHaveBeenCalledWith({
+        provider: 'google_sheets',
+        ownerId: DEFAULT_DEV_USER_ID,
+      });
     });
   });
 });

@@ -49,11 +49,22 @@ export interface BatchUpdateValuesResponseDto {
   updatedCells: number;
 }
 
+export interface IStagedTurnFileInfo {
+  originalName: string;
+  savedFilename: string;
+  containerPath: string;
+  mimeType: string;
+  byteSize: number;
+  previewLines?: string[];
+}
+
 export interface IArtifactTmpManager {
   getBaseDir(): string;
   getTurnDir(turnId: string): string;
   saveJsonToFile(turnId: string, filename: string, data: unknown): Promise<string>;
   readJsonFromFile<T = unknown>(turnId: string, filenameOrPath: string): Promise<T>;
+  saveBinaryFile?(turnId: string, filename: string, buffer: Buffer): Promise<string>;
+  readRawFile?(turnId: string, filenameOrPath: string): Promise<Buffer>;
   cleanTurnDir(turnId: string): Promise<void>;
   cleanExpiredDirs(ttlMs?: number): Promise<number>;
 }

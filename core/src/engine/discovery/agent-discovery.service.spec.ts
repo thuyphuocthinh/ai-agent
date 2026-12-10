@@ -3,6 +3,7 @@ import { CACHE } from '@agent/core/constants';
 import { AgentDiscoveryService } from './agent-discovery.service';
 import { CachedService } from '../../infrastructure/redis/cached.service';
 import { McpAuthClientService } from '../../infrastructure/tools/mcp/mcp-auth-client.service';
+import { McpCatalogClientService } from '../../infrastructure/tools/mcp/mcp-catalog-client.service';
 import { DynamicProviderService } from '../../infrastructure/tools/dynamic/dynamic-provider.service';
 
 jest.mock('../../infrastructure/tools/dynamic/agents.registry', () => ({
@@ -17,6 +18,7 @@ describe('AgentDiscoveryService', () => {
   let service: AgentDiscoveryService;
   let mockMcpAuthClient: { getConnectionStatus: jest.Mock };
   let mockDynamicProviderDb: { getProvidersByUser: jest.Mock };
+  let mockCatalogClient: { getProviderMap: jest.Mock };
   let mockCachedService: {
     getOrSetDetail: jest.Mock;
     invalidateDetail: jest.Mock;
@@ -41,6 +43,10 @@ describe('AgentDiscoveryService', () => {
       ]),
     };
 
+    mockCatalogClient = {
+      getProviderMap: jest.fn().mockResolvedValue(new Map()),
+    };
+
     mockCachedService = {
       getOrSetDetail: jest.fn((_key, _ttl, fetcher) => fetcher()),
       invalidateDetail: jest.fn().mockResolvedValue(true),
@@ -52,6 +58,7 @@ describe('AgentDiscoveryService', () => {
         { provide: McpAuthClientService, useValue: mockMcpAuthClient },
         { provide: DynamicProviderService, useValue: mockDynamicProviderDb },
         { provide: CachedService, useValue: mockCachedService },
+        { provide: McpCatalogClientService, useValue: mockCatalogClient },
       ],
     }).compile();
 
@@ -86,6 +93,34 @@ describe('AgentDiscoveryService', () => {
         CACHE.AGENTS.SETTINGS.AVAILABLE_TTL,
         expect.any(Function),
       );
+    });
+
+    it('ưu tiên label/description và endpoint từ mcp_server catalog khi có kết nối mới', async () => {
+      mockMcpAuthClient.getConnectionStatus.mockResolvedValueOnce([
+        { provider_id: 'google_drive', is_connected: true },
+      ]);
+      mockCatalogClient.getProviderMap.mockResolvedValueOnce(
+        new Map([
+          [
+            'google_drive',
+            {
+              id: 'google_drive',
+              label: 'Google Drive Live',
+              description: 'Mô tả từ mcp_server',
+              authType: 'oauth2',
+              endpointPath: '/mcp/google_drive',
+            },
+          ],
+        ]),
+      );
+
+      const result = await service.getAvailableAgents('user-4');
+      const drive = result.find((a) => a.provider === 'google_drive');
+      expect(drive).toEqual({
+        provider: 'google_drive',
+        label: 'Google Drive Live',
+        description: 'Mô tả từ mcp_server',
+      });
     });
 
     it('trả về cache trực tiếp từ CachedService nếu đã có sẵn trong Redis', async () => {

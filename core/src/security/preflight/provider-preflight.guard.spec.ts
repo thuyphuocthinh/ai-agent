@@ -1,30 +1,65 @@
 import { ProviderPreflightGuard } from './provider-preflight.guard';
+import { McpAuthConnectionResolver } from './mcp-auth-connection.resolver';
 import {
   EPreflightStatus,
   EProviderAuthType,
 } from '../constants/security.constants';
+import type { IUserConnectionResolver } from '../security.interface';
+import type { McpAuthClientService } from '../../infrastructure/tools/mcp/mcp-auth-client.service';
 
 describe('ProviderPreflightGuard', () => {
-  let guard: ProviderPreflightGuard;
+  it('returns PROVIDER_NOT_CONNECTED when resolver is absent or provider is disconnected', async () => {
+    const guardWithoutResolver = new ProviderPreflightGuard();
+    const res1 = await guardWithoutResolver.check('user-1', 'shopify');
+    expect(res1.ready).toBe(false);
+    expect(res1.reason).toBe(EPreflightStatus.PROVIDER_NOT_CONNECTED);
+    expect(res1.connectUrl).toContain('/oauth/shopify/connect?userId=user-1');
 
-  beforeEach(() => {
-    guard = new ProviderPreflightGuard();
+    const resolver: IUserConnectionResolver = {
+      getUserConnection: jest.fn().mockResolvedValue({
+        provider: 'google_sheets',
+        isConnected: false,
+      }),
+    };
+    const guard = new ProviderPreflightGuard(resolver);
+    const res2 = await guard.check('user-1', 'google_sheets');
+    expect(res2.ready).toBe(false);
+    expect(res2.reason).toBe(EPreflightStatus.PROVIDER_NOT_CONNECTED);
+    expect(res2.connectUrl).toContain(
+      '/oauth/google_sheets/connect?userId=user-1',
+    );
   });
 
-  it('returns PROVIDER_NOT_CONNECTED when user has not connected provider with OAUTH2', async () => {
-    const result = await guard.check('user-1', 'shopify');
+  it('returns READY when resolver confirms connection without explicit grantedScopes (mcp_auth)', async () => {
+    const resolver: IUserConnectionResolver = {
+      getUserConnection: jest.fn().mockResolvedValue({
+        provider: 'google_sheets',
+        isConnected: true,
+      }),
+    };
+    const guard = new ProviderPreflightGuard(resolver);
 
-    expect(result.ready).toBe(false);
-    expect(result.reason).toBe(EPreflightStatus.PROVIDER_NOT_CONNECTED);
-    expect(result.connectUrl).toContain('/oauth/shopify/connect?userId=user-1');
+    const result = await guard.check('user-1', 'google_sheets', [
+      'spreadsheets',
+    ]);
+
+    expect(result.ready).toBe(true);
+    expect(result.reason).toBe(EPreflightStatus.READY);
+    expect(resolver.getUserConnection).toHaveBeenCalledWith(
+      'user-1',
+      'google_sheets',
+    );
   });
 
-  it('returns MISSING_OAUTH_SCOPE when user lacks required scopes', async () => {
-    guard.registerUserConnection('user-1', {
-      provider: 'shopify',
-      isConnected: true,
-      grantedScopes: ['read_products'],
-    });
+  it('returns MISSING_OAUTH_SCOPE when resolver provides grantedScopes lacking required scopes', async () => {
+    const resolver: IUserConnectionResolver = {
+      getUserConnection: jest.fn().mockResolvedValue({
+        provider: 'shopify',
+        isConnected: true,
+        grantedScopes: ['read_products'],
+      }),
+    };
+    const guard = new ProviderPreflightGuard(resolver);
 
     const result = await guard.check('user-1', 'shopify', [
       'read_products',
@@ -38,11 +73,14 @@ describe('ProviderPreflightGuard', () => {
   });
 
   it('returns READY when provider is connected with all required scopes', async () => {
-    guard.registerUserConnection('user-1', {
-      provider: 'shopify',
-      isConnected: true,
-      grantedScopes: ['read_products', 'write_orders', 'refunds'],
-    });
+    const resolver: IUserConnectionResolver = {
+      getUserConnection: jest.fn().mockResolvedValue({
+        provider: 'shopify',
+        isConnected: true,
+        grantedScopes: ['read_products', 'write_orders', 'refunds'],
+      }),
+    };
+    const guard = new ProviderPreflightGuard(resolver);
 
     const result = await guard.check('user-1', 'shopify', [
       'read_products',
@@ -53,16 +91,20 @@ describe('ProviderPreflightGuard', () => {
     expect(result.reason).toBe(EPreflightStatus.READY);
   });
 
-  it('returns READY when authType is SYSTEM or PUBLIC without requiring OAuth or connection profile', async () => {
+  it('returns READY when authType is SYSTEM or PUBLIC without calling resolver', async () => {
+    const resolver: IUserConnectionResolver = {
+      getUserConnection: jest.fn(),
+    };
+    const guard = new ProviderPreflightGuard(resolver);
+
     const sysResult = await guard.check(
       'user-1',
-      'arbitrary_internal_db',
-      ['read_query'],
+      'compute',
+      ['run_python'],
       EProviderAuthType.SYSTEM,
     );
     expect(sysResult.ready).toBe(true);
     expect(sysResult.reason).toBe(EPreflightStatus.READY);
-    expect(sysResult.provider).toBe('arbitrary_internal_db');
 
     const pubResult = await guard.check(
       'user-1',
@@ -72,32 +114,18 @@ describe('ProviderPreflightGuard', () => {
     );
     expect(pubResult.ready).toBe(true);
     expect(pubResult.reason).toBe(EPreflightStatus.READY);
-    expect(pubResult.provider).toBe('weather_api');
-  });
-
-  it('returns READY for built-in mock providers when MOCK_TOOLS=true', async () => {
-    const prev = process.env.MOCK_TOOLS;
-    process.env.MOCK_TOOLS = 'true';
-    try {
-      const result = await guard.check('user-1', 'google_mail', ['search_emails']);
-      expect(result.ready).toBe(true);
-      expect(result.reason).toBe(EPreflightStatus.READY);
-
-      const computeResult = await guard.check('user-1', 'compute', []);
-      expect(computeResult.ready).toBe(true);
-      expect(computeResult.reason).toBe(EPreflightStatus.READY);
-    } finally {
-      process.env.MOCK_TOOLS = prev;
-    }
+    expect(resolver.getUserConnection).not.toHaveBeenCalled();
   });
 
   it('formats actionable messages accurately for disconnected or missing scope states', () => {
+    const guard = new ProviderPreflightGuard();
     const disconnectedMsg = guard.formatActionableMessage({
       ready: false,
       reason: EPreflightStatus.PROVIDER_NOT_CONNECTED,
       provider: 'shopify',
       connectUrl: '/oauth/shopify/connect?userId=u1',
     });
+    expect(disconnectedMsg).toContain('Bạn chưa liên kết tài khoản');
     expect(disconnectedMsg).toContain('Bấm vào đây để kết nối tài khoản shopify');
 
     const missingScopesMsg = guard.formatActionableMessage({
@@ -112,5 +140,36 @@ describe('ProviderPreflightGuard', () => {
 
     const readyMsg = guard.formatActionableMessage({ ready: true });
     expect(readyMsg).toContain('Kết nối dịch vụ hợp lệ.');
+  });
+});
+
+describe('McpAuthConnectionResolver', () => {
+  it('delegates directly to McpAuthClientService.isConnected', async () => {
+    const mockAuthClient = {
+      isConnected: jest.fn().mockResolvedValue(true),
+    } as unknown as McpAuthClientService;
+
+    const resolver = new McpAuthConnectionResolver(mockAuthClient);
+    const profile = await resolver.getUserConnection(
+      '00000000-0000-7000-8000-000000000001',
+      'google_sheets',
+    );
+
+    expect(mockAuthClient.isConnected).toHaveBeenCalledWith(
+      '00000000-0000-7000-8000-000000000001',
+      'google_sheets',
+    );
+    expect(profile).toEqual({ provider: 'google_sheets', isConnected: true });
+  });
+
+  it('fails closed (isConnected: false) if mcp_auth request fails', async () => {
+    const mockAuthClient = {
+      isConnected: jest.fn().mockRejectedValue(new Error('connect ECONNREFUSED')),
+    } as unknown as McpAuthClientService;
+
+    const resolver = new McpAuthConnectionResolver(mockAuthClient);
+    const profile = await resolver.getUserConnection('user-1', 'google_drive');
+
+    expect(profile).toEqual({ provider: 'google_drive', isConnected: false });
   });
 });

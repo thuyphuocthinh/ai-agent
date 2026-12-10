@@ -107,4 +107,27 @@ describe('ChatRequestDto validation', () => {
     expect(instance.imageUrl).toBe('https://example.com/test.png');
     expect(instance.workflowId).toBe('custom-workflow');
   });
+
+  it('accepts valid files array (up to 5 URLs) and rejects >5 items or non-URLs', async () => {
+    const validErrors = await errorsOf({
+      prompt: 'Đối soát file',
+      files: [
+        'http://localhost:3000/api/storage/local/attachments/orders.csv',
+        'https://example.com/ledger.xlsx',
+      ],
+    });
+    expect(validErrors).toEqual([]);
+
+    const tooManyErrors = await errorsOf({
+      prompt: 'Quá 5 file',
+      files: Array.from({ length: 6 }, (_, i) => `https://example.com/f-${i}.csv`),
+    });
+    expect(tooManyErrors).toContain('files');
+
+    const invalidUrlErrors = await errorsOf({
+      prompt: 'Sai URL',
+      files: ['/relative/local/orders.csv'],
+    });
+    expect(invalidUrlErrors).toContain('files');
+  });
 });

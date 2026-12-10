@@ -1,3 +1,6 @@
+// User mặc định dùng chung cho Playground chat dev và Integrations OAuth khi chưa có auth JWT.
+export const DEFAULT_DEV_USER_ID = '00000000-0000-7000-8000-000000000001';
+
 export const ORCHESTRATION_CONSTANTS = {
   // Fallback khi env var (DEFAULT_REACT_MODEL / SUPERVISOR_MODEL) không được
   // set — đổi model thật sự thì sửa env, không sửa 2 dòng này.
@@ -8,7 +11,8 @@ export const ORCHESTRATION_CONSTANTS = {
   DECISION_ROUTER_TIMEOUT_MS: 800,
   DECISION_WORKFLOW_THRESHOLD: 0.8,
   DECISION_SUPERVISOR_THRESHOLD: 0.75,
-  MAX_REACT_STEPS: 8,
+  // Đủ dư cho quy trình đa công cụ (đọc skill, inspect Sheet, chạy Python 2-3 lần, batch_update, upload Drive)
+  MAX_REACT_STEPS: 15,
   // accuracy_problem.md — ĐÃ TÁCH khỏi ý nghĩa gốc "tổng ngân sách vòng lặp".
   // Giờ CHỈ đếm số lần "KHÔNG TIẾN TRIỂN" trong continueRounds() (guardrail
   // chặn sớm mục 3, HOẶC evaluate() trả 're-plan') — tín hiệu THẬT của vòng
@@ -138,6 +142,9 @@ export const ORCHESTRATION_CONSTANTS = {
   // đã có cơ chế riêng, TÁCH BIỆT, vô hình với LLM (McpClientService.callWithReconnect,
   // 3 lần, chỉ áp dụng khi mất kết nối/session — không đụng gì ở đây).
   MAX_SAME_TOOL_CALL_REPEATS: 1,
+  // Chặn vòng lặp gọi compute.run_python liên tiếp nhiều lần khi kết quả đã thành công (exitCode=0)
+  // mà LLM cứ in/đọc lại output thay vì chuyển sang công cụ bước tiếp theo.
+  MAX_CONSECUTIVE_COMPUTE_SUCCESS_RUNS: 4,
   // Giai đoạn System, mục 4 (nâng cấp — phân loại lỗi theo mã HTTP status,
   // xem tool-error-classifier.util.ts) — với lỗi ĐƯỢC PHÂN LOẠI "retryable"
   // (429/502/503/504 — kinh điển cho lỗi TẠM THỜI), tự thử lại NGAY TRONG

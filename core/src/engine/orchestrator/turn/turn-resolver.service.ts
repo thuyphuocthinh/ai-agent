@@ -20,6 +20,7 @@ import { MemoryManagerService } from '../../../memory/memory-manager.service';
 import { EffectiveConversationContext } from '../../../contracts/memory/conversation-compaction.interface';
 import { ConversationCompactionService } from '../context/conversation-compaction.service';
 import { filterByAllowedProviders } from '../utils/allowed-providers.util';
+import { TurnArtifactStagingService } from './turn-artifact-staging.service';
 
 /**
  * TurnResolverService
@@ -52,6 +53,8 @@ export class TurnResolverService {
     private readonly agentDiscovery?: AgentDiscoveryService,
     @Optional()
     private readonly compactionService?: ConversationCompactionService,
+    @Optional()
+    private readonly artifactStaging?: TurnArtifactStagingService,
   ) {}
 
   async resolveAnswer(
@@ -65,22 +68,32 @@ export class TurnResolverService {
       ORCHESTRATION_CONSTANTS.DEFAULT_REACT_MODEL;
     const charBudget = this.memoryManager.buildBudget(modelId).historyCharBudget;
 
-    const [prompt, discoveredAgents, effectiveContext] = await Promise.all([
-      data.prompt
-        ? Promise.resolve(data.prompt)
-        : this.messageSink.getMessageText({ id: messageId, userId }),
-      this.agentDiscovery
-        ? this.agentDiscovery.getAvailableAgents(userId, workspaceId)
-        : this.supervisor.getAvailableAgents(userId, workspaceId),
-      this.resolveContextTurns(
-        conversationId,
-        channelId,
-        userId,
-        messageId,
-        modelId,
-        charBudget,
-      ),
-    ]);
+    const [rawPrompt, discoveredAgents, effectiveContext, attachmentBlock] =
+      await Promise.all([
+        data.prompt
+          ? Promise.resolve(data.prompt)
+          : this.messageSink.getMessageText({ id: messageId, userId }),
+        this.agentDiscovery
+          ? this.agentDiscovery.getAvailableAgents(userId, workspaceId)
+          : this.supervisor.getAvailableAgents(userId, workspaceId),
+        this.resolveContextTurns(
+          conversationId,
+          channelId,
+          userId,
+          messageId,
+          modelId,
+          charBudget,
+        ),
+        this.artifactStaging
+          ? this.artifactStaging.stageAndBuildPromptBlock(
+              replyMessageId,
+              data.attachedFiles,
+            )
+          : Promise.resolve(''),
+      ]);
+    const prompt = attachmentBlock
+      ? `${rawPrompt}\n\n${attachmentBlock}`
+      : rawPrompt;
     const agents = filterByAllowedProviders(
       discoveredAgents,
       data.allowedProviders,

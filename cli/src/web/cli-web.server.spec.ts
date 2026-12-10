@@ -96,9 +96,32 @@ describe('CliWebServer (AC-7)', () => {
       expect(html).toContain('clearStatus');
     });
 
+    it('supports .csv and .xlsx uploads, drag-and-drop, loading/error banner, and payload.files in playground (AC-16)', async () => {
+      const html = await (await get('/')).text();
+
+      expect(html).toContain('.csv,.xlsx');
+      expect(html).toContain('upload-status');
+      expect(html).toContain('uploadSingleAttachment');
+      expect(html).toContain('appendAttachmentBubbleNode');
+      expect(html).toContain('payload.files');
+      expect(html).toContain('dragover');
+      expect(html).toContain('unwrapApiData');
+      expect(html).not.toMatch(/https?:\/\//i);
+    });
+
     it('answers 404 for unknown paths and for non-GET on /', async () => {
       expect((await get('/nothing')).status).toBe(404);
       expect((await fetch(`http://127.0.0.1:${webPort}/`, { method: 'POST' })).status).toBe(404);
+    });
+
+    it('serves /integrations/success popup auto-close confirmation page', async () => {
+      const res = await get('/integrations/success?provider=google_sheets&owner_id=default_user');
+      const html = await res.text();
+
+      expect(res.status).toBe(200);
+      expect(res.headers.get('content-type')).toContain('text/html');
+      expect(html).toContain('Kết nối tích hợp thành công');
+      expect(html).toContain('window.close()');
     });
   });
 

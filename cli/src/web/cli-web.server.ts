@@ -83,6 +83,13 @@ export class CliWebServer {
       res.end(PLAYGROUND_HTML);
       return;
     }
+    if (req.method === 'GET' && path === '/integrations/success') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(
+        '<!doctype html><html lang="vi"><head><meta charset="utf-8"><title>Kết nối thành công</title></head><body style="font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;background:#09090b;color:#ededed;"><div style="text-align:center"><h2>✔ Kết nối tích hợp thành công!</h2><p>Cửa sổ này sẽ tự đóng...</p></div><script>try{if(window.opener){window.opener.postMessage({type:"integration_connected"},"*");}}catch(e){}setTimeout(function(){window.close();},600);</script></body></html>',
+      );
+      return;
+    }
     res.writeHead(404, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ error: 'Not found' }));
   }

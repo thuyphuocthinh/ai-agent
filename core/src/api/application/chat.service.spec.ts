@@ -1120,5 +1120,62 @@ describe('ChatService', () => {
         messageId: 'msg-running-1',
       });
     });
+
+    it('persists type:file attachments alongside images and forwards attachedFiles to AI_TRIGGER queue', async () => {
+      const queueSpy = jest
+        .spyOn(queueDispatcher, 'dispatch')
+        .mockResolvedValue(undefined as never);
+      const addUserSpy = jest.spyOn(messages, 'addUserMessage');
+
+      await service.chat({
+        prompt: 'Đối soát đơn hàng từ file',
+        imageUrl: 'https://example.com/receipt.png',
+        files: [
+          'http://localhost:3000/api/storage/local/attachments/orders.csv',
+          'http://localhost:3000/api/storage/local/attachments/template.xlsx',
+        ],
+      });
+
+      expect(addUserSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          attachments: [
+            { type: 'image', url: 'https://example.com/receipt.png' },
+            {
+              type: 'file',
+              url: 'http://localhost:3000/api/storage/local/attachments/orders.csv',
+              name: 'orders.csv',
+              mimeType: 'text/csv',
+            },
+            {
+              type: 'file',
+              url: 'http://localhost:3000/api/storage/local/attachments/template.xlsx',
+              name: 'template.xlsx',
+              mimeType:
+                'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            },
+          ],
+        }),
+      );
+
+      expect(queueSpy).toHaveBeenCalledWith(
+        EQueueName.AI_ORCHESTRATION_QUEUE,
+        EJobName.PROCESS_AI_TRIGGER,
+        expect.objectContaining({
+          attachedFiles: [
+            {
+              url: 'http://localhost:3000/api/storage/local/attachments/orders.csv',
+              name: 'orders.csv',
+              mimeType: 'text/csv',
+            },
+            {
+              url: 'http://localhost:3000/api/storage/local/attachments/template.xlsx',
+              name: 'template.xlsx',
+              mimeType:
+                'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            },
+          ],
+        }),
+      );
+    });
   });
 });

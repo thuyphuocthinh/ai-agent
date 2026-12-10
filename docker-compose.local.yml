@@ -60,5 +60,48 @@ services:
           cpus: "1.0"
           memory: 512M
 
+  mcp-auth-db:
+    image: postgres:16-alpine
+    container_name: agent-local-mcp-auth-db
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: mcp_auth
+    ports:
+      - "127.0.0.1:${MCP_AUTH_DB_PORT:-5433}:5432"
+    volumes:
+      - agent-local-mcp-auth-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d mcp_auth"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # Chạy mcp_auth trong Docker Compose; riêng mcp_server chạy Node local (`npm run dev`, port 3008)
+  # để gọi thẳng `docker run` của Docker Desktop Windows mà không cần Docker-in-Docker.
+  mcp-auth:
+    build:
+      context: ${MCP_AUTH_DIR:-../../../Business/freelancer/mcp_auth}
+      dockerfile: Dockerfile
+    container_name: agent-local-mcp-auth
+    depends_on:
+      mcp-auth-db:
+        condition: service_healthy
+    env_file:
+      - ${MCP_AUTH_DIR:-../../../Business/freelancer/mcp_auth}/.env
+    environment:
+      NODE_ENV: development
+      PORT: 3019
+      DATABASE_URL: postgresql://postgres:postgres@mcp-auth-db:5432/mcp_auth
+    ports:
+      - "127.0.0.1:${MCP_AUTH_PORT:-3019}:3019"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3019/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+
 volumes:
   agent-local-pgdata:
+  agent-local-mcp-auth-pgdata:

@@ -77,6 +77,7 @@ export interface ChatInputOptions {
   imageUrl?: string;
   imageBase64?: string;
   images?: string[];
+  files?: string[];
   channelType?: string;
   sessionType?: string;
   authHeader?: string;

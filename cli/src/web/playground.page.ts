@@ -701,6 +701,71 @@ export const PLAYGROUND_HTML = /* html */ `<!doctype html>
   .chip-remove:hover {
     color: var(--err);
   }
+  .chip-file-badge {
+    width: 28px;
+    height: 28px;
+    border-radius: 4px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 10px;
+    font-family: var(--font-mono);
+    font-weight: 600;
+    color: var(--ok);
+    flex-shrink: 0;
+  }
+  .chip-size {
+    font-size: 11px;
+    font-family: var(--font-mono);
+    color: var(--text-muted);
+  }
+  .chat-file-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 10px;
+    margin-bottom: 8px;
+    margin-right: 6px;
+    border-radius: 8px;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    color: var(--text);
+    font-size: 12px;
+    cursor: pointer;
+    text-decoration: none;
+  }
+  .chat-file-chip:hover {
+    border-color: var(--text-dim);
+  }
+  .upload-status {
+    max-width: 800px;
+    width: 100%;
+    margin: 0 auto 8px;
+    padding: 6px 10px;
+    border-radius: 8px;
+    font-size: 12px;
+    display: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    color: var(--text-dim);
+  }
+  .upload-status.is-error {
+    border-color: var(--err);
+    color: var(--err);
+  }
+  .upload-status.is-loading {
+    border-color: var(--warn);
+    color: var(--warn);
+  }
+  #form.drag-over {
+    outline: 2px dashed var(--text-dim);
+    outline-offset: 2px;
+  }
   .form-hint {
     max-width: 800px;
     width: 100%;
@@ -1136,16 +1201,11 @@ export const PLAYGROUND_HTML = /* html */ `<!doctype html>
         </div>
         <div class="progress-desc" id="global-progress-desc">Đang chuẩn bị...</div>
       </div>
-      <div id="attachment-preview" class="attachment-preview" style="display: none;">
-        <div class="attachment-chip">
-          <img id="attachment-preview-img" class="chip-thumb" src="" alt="preview" />
-          <span id="attachment-preview-name" class="chip-name"></span>
-          <button id="attachment-remove-btn" type="button" class="chip-remove" title="Xóa ảnh">&times;</button>
-        </div>
-      </div>
+      <div id="upload-status" class="upload-status" role="status" aria-live="polite"></div>
+      <div id="attachment-preview" class="attachment-preview" style="display: none;"></div>
       <form id="form">
-        <input type="file" id="file-input" accept="image/png,image/jpeg,image/webp,image/gif" multiple style="display: none;" />
-        <button id="attach-btn" type="button" class="attach-btn" aria-label="Đính kèm ảnh" title="Đính kèm ảnh (PNG, JPG, WEBP, GIF)">
+        <input type="file" id="file-input" accept="image/png,image/jpeg,image/webp,image/gif,.csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" multiple style="display: none;" />
+        <button id="attach-btn" type="button" class="attach-btn" aria-label="Đính kèm ảnh hoặc file CSV/XLSX" title="Đính kèm ảnh hoặc file dữ liệu (PNG, JPG, WEBP, GIF, CSV, XLSX)">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"></path>
           </svg>
@@ -1291,9 +1351,63 @@ export const PLAYGROUND_HTML = /* html */ `<!doctype html>
   var busy = false;
 
   var currentAttachments = [];
+  var uploadingCount = 0;
   var attachBtn = document.getElementById('attach-btn');
   var fileInput = document.getElementById('file-input');
   var previewWrap = document.getElementById('attachment-preview');
+  var uploadStatusEl = document.getElementById('upload-status');
+  var composerFormEl = document.getElementById('form');
+
+  var FILE_MIME_BY_EXT = {
+    csv: 'text/csv',
+    xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  };
+  var ALLOWED_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
+
+  function resolveAttachmentMeta(file) {
+    var name = (file && file.name) ? file.name : '';
+    var dotIdx = name.lastIndexOf('.');
+    var ext = dotIdx >= 0 ? name.slice(dotIdx + 1).toLowerCase() : '';
+    if (FILE_MIME_BY_EXT[ext]) {
+      return { kind: 'file', ext: ext.toUpperCase(), contentType: FILE_MIME_BY_EXT[ext] };
+    }
+    if (file && file.type && ALLOWED_IMAGE_TYPES.indexOf(file.type.toLowerCase()) >= 0) {
+      return { kind: 'image', ext: 'IMG', contentType: file.type.toLowerCase() };
+    }
+    return null;
+  }
+
+  function formatBytes(bytes) {
+    if (!bytes || bytes < 1024) return (bytes || 0) + ' B';
+    if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+    return (bytes / (1024 * 1024)).toFixed(2) + ' MB';
+  }
+
+  function setUploadStatus(mode, message) {
+    if (!uploadStatusEl) return;
+    uploadStatusEl.className = 'upload-status' + (mode ? ' is-' + mode : '');
+    uploadStatusEl.innerHTML = '';
+    if (!message) {
+      uploadStatusEl.style.display = 'none';
+      return;
+    }
+    var msgSpan = document.createElement('span');
+    msgSpan.textContent = message;
+    uploadStatusEl.appendChild(msgSpan);
+    if (mode === 'error') {
+      var dismissBtn = document.createElement('button');
+      dismissBtn.type = 'button';
+      dismissBtn.className = 'chip-remove';
+      dismissBtn.textContent = '×';
+      dismissBtn.onclick = function () { setUploadStatus('', ''); };
+      uploadStatusEl.appendChild(dismissBtn);
+    }
+    uploadStatusEl.style.display = 'flex';
+  }
+
+  function syncUploadBusy() {
+    if (sendBtn) sendBtn.disabled = busy || uploadingCount > 0;
+  }
 
   function renderAttachments() {
     if (!previewWrap) return;
@@ -1305,17 +1419,41 @@ export const PLAYGROUND_HTML = /* html */ `<!doctype html>
     previewWrap.style.display = 'flex';
     previewWrap.style.flexWrap = 'wrap';
     previewWrap.style.gap = '8px';
-    previewWrap.innerHTML = currentAttachments
-      .map(function (att, idx) {
-        return (
-          '<div class="attachment-chip">' +
-          '<img class="chip-thumb" src="' + (att.localUrl || att.publicUrl) + '" alt="preview" />' +
-          '<span class="chip-name">' + (att.file ? att.file.name : 'Ảnh ' + (idx + 1)) + '</span>' +
-          '<button type="button" class="chip-remove" title="Xóa ảnh" onclick="window.removeAttachment(' + idx + ')">&times;</button>' +
-          '</div>'
-        );
-      })
-      .join('');
+    previewWrap.innerHTML = '';
+    currentAttachments.forEach(function (att, idx) {
+      var chip = document.createElement('div');
+      chip.className = 'attachment-chip';
+      if (att.kind === 'image') {
+        var img = document.createElement('img');
+        img.className = 'chip-thumb';
+        img.src = att.localUrl || att.publicUrl;
+        img.alt = 'preview';
+        chip.appendChild(img);
+      } else {
+        var badge = document.createElement('span');
+        badge.className = 'chip-file-badge';
+        badge.textContent = att.ext || 'FILE';
+        chip.appendChild(badge);
+      }
+      var nameSpan = document.createElement('span');
+      nameSpan.className = 'chip-name';
+      nameSpan.textContent = att.file ? att.file.name : ('Tệp ' + (idx + 1));
+      chip.appendChild(nameSpan);
+      if (att.file && att.file.size !== undefined) {
+        var sizeSpan = document.createElement('span');
+        sizeSpan.className = 'chip-size';
+        sizeSpan.textContent = formatBytes(att.file.size);
+        chip.appendChild(sizeSpan);
+      }
+      var removeBtn = document.createElement('button');
+      removeBtn.type = 'button';
+      removeBtn.className = 'chip-remove';
+      removeBtn.title = 'Xóa tệp';
+      removeBtn.textContent = '×';
+      removeBtn.onclick = function () { window.removeAttachment(idx); };
+      chip.appendChild(removeBtn);
+      previewWrap.appendChild(chip);
+    });
   }
 
   window.removeAttachment = function (index) {
@@ -1329,63 +1467,98 @@ export const PLAYGROUND_HTML = /* html */ `<!doctype html>
     renderAttachments();
   }
 
+  async function uploadSingleAttachment(file, meta) {
+    var localUrl = meta.kind === 'image' ? URL.createObjectURL(file) : '';
+    uploadingCount += 1;
+    syncUploadBusy();
+    setUploadStatus('loading', 'Đang tải lên ' + file.name + '...');
+    try {
+      var res = await fetch('/api/storage/presigned-url', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ filename: file.name, contentType: meta.contentType }),
+      });
+      if (!res.ok) throw new Error('Lỗi lấy pre-signed URL: ' + res.statusText);
+      var data = await res.json();
+      var uploadUrl = data.uploadUrl || (data.data && data.data.uploadUrl);
+      var publicUrl = data.publicUrl || (data.data && data.data.publicUrl);
+
+      var putRes = await fetch(uploadUrl, {
+        method: 'PUT',
+        headers: { 'Content-Type': meta.contentType },
+        body: file,
+      });
+      if (!putRes.ok) throw new Error('Lỗi tải tệp lên storage: ' + putRes.statusText);
+
+      currentAttachments.push({
+        kind: meta.kind,
+        ext: meta.ext,
+        publicUrl: publicUrl,
+        file: file,
+        localUrl: localUrl,
+      });
+      renderAttachments();
+      setUploadStatus('', '');
+    } catch (err) {
+      console.error('Upload failed:', err);
+      setUploadStatus('error', 'Tải tệp ' + file.name + ' thất bại: ' + (err && err.message ? err.message : err));
+    } finally {
+      uploadingCount = Math.max(0, uploadingCount - 1);
+      syncUploadBusy();
+    }
+  }
+
+  async function handleSelectedFiles(rawFiles) {
+    var files = Array.prototype.slice.call(rawFiles || []);
+    if (files.length === 0) return;
+    setUploadStatus('', '');
+
+    if (currentAttachments.length + files.length > 5) {
+      setUploadStatus('error', 'Tối đa chỉ được đính kèm 5 tệp trong một lượt hỏi.');
+      files = files.slice(0, Math.max(0, 5 - currentAttachments.length));
+    }
+    if (files.length === 0) return;
+
+    for (var i = 0; i < files.length; i++) {
+      var file = files[i];
+      var meta = resolveAttachmentMeta(file);
+      if (!meta) {
+        setUploadStatus('error', 'Định dạng không hỗ trợ: ' + file.name + ' (chỉ nhận ảnh, .csv, .xlsx).');
+        continue;
+      }
+      if (file.size > 10 * 1024 * 1024) {
+        setUploadStatus('error', 'Dung lượng tệp ' + file.name + ' vượt quá 10MB.');
+        continue;
+      }
+      await uploadSingleAttachment(file, meta);
+    }
+  }
+
   if (attachBtn && fileInput) {
     attachBtn.onclick = function () {
       fileInput.click();
     };
-
     fileInput.onchange = async function (e) {
-      var files = Array.from(e.target.files || []);
-      if (files.length === 0) return;
-
-      if (currentAttachments.length + files.length > 5) {
-        alert('Tối đa chỉ được đính kèm 5 hình ảnh trong một lượt hỏi');
-        files = files.slice(0, Math.max(0, 5 - currentAttachments.length));
-      }
-
-      for (var i = 0; i < files.length; i++) {
-        var file = files[i];
-        if (!file.type || !file.type.startsWith('image/')) {
-          alert('Bỏ qua file không phải hình ảnh: ' + file.name);
-          continue;
-        }
-        if (file.size > 10 * 1024 * 1024) {
-          alert('Dung lượng ảnh ' + file.name + ' vượt quá 10MB');
-          continue;
-        }
-
-        var localUrl = URL.createObjectURL(file);
-        try {
-          var res = await fetch('/api/storage/presigned-url', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ filename: file.name, contentType: file.type }),
-          });
-          if (!res.ok) {
-            throw new Error('Lỗi lấy pre-signed URL: ' + res.statusText);
-          }
-          var data = await res.json();
-          var uploadUrl = data.uploadUrl || (data.data && data.data.uploadUrl);
-          var publicUrl = data.publicUrl || (data.data && data.data.publicUrl);
-
-          var putRes = await fetch(uploadUrl, {
-            method: 'PUT',
-            headers: { 'Content-Type': file.type },
-            body: file,
-          });
-          if (!putRes.ok) {
-            throw new Error('Lỗi tải ảnh lên storage: ' + putRes.statusText);
-          }
-
-          currentAttachments.push({ publicUrl: publicUrl, file: file, localUrl: localUrl });
-          renderAttachments();
-        } catch (err) {
-          console.error('Upload failed:', err);
-          alert('Tải ảnh ' + file.name + ' thất bại: ' + (err && err.message ? err.message : err));
-        }
-      }
+      await handleSelectedFiles(e.target.files);
       fileInput.value = '';
     };
+  }
+
+  if (composerFormEl) {
+    composerFormEl.addEventListener('dragover', function (e) {
+      e.preventDefault();
+      composerFormEl.classList.add('drag-over');
+    });
+    composerFormEl.addEventListener('dragleave', function () {
+      composerFormEl.classList.remove('drag-over');
+    });
+    composerFormEl.addEventListener('drop', async function (e) {
+      e.preventDefault();
+      composerFormEl.classList.remove('drag-over');
+      if (e.dataTransfer && e.dataTransfer.files) {
+        await handleSelectedFiles(e.dataTransfer.files);
+      }
+    });
   }
   var LF = String.fromCharCode(10);
   var CRLF = String.fromCharCode(13, 10);
@@ -1405,7 +1578,7 @@ export const PLAYGROUND_HTML = /* html */ `<!doctype html>
   }
   function setBusy(value) {
     busy = value;
-    sendBtn.disabled = value;
+    syncUploadBusy();
     promptBox.disabled = value;
     if (!value) promptBox.focus();
   }
@@ -2365,9 +2538,40 @@ export const PLAYGROUND_HTML = /* html */ `<!doctype html>
     }
   }
 
+  function appendAttachmentBubbleNode(parentEl, att) {
+    if (att.type === 'image' && att.url) {
+      var img = document.createElement('img');
+      img.className = 'chat-attachment-thumb';
+      img.src = att.url;
+      img.title = 'Bấm để mở ảnh gốc';
+      img.onclick = function () { window.open(att.url, '_blank'); };
+      parentEl.appendChild(img);
+      return;
+    }
+    if (att.url) {
+      var chip = document.createElement('a');
+      chip.className = 'chat-file-chip';
+      if (!/^\s*(javascript|data|vbscript):/i.test(att.url)) {
+        chip.href = att.url;
+      }
+      chip.target = '_blank';
+      chip.rel = 'noopener noreferrer';
+      var badge = document.createElement('span');
+      badge.className = 'chip-file-badge';
+      var extName = (att.name && att.name.indexOf('.') >= 0) ? att.name.split('.').pop().toUpperCase() : '';
+      badge.textContent = extName ? extName.slice(0, 4) : 'FILE';
+      chip.appendChild(badge);
+      var label = document.createElement('span');
+      label.className = 'chip-name';
+      label.textContent = att.name || 'Tệp đính kèm';
+      chip.appendChild(label);
+      parentEl.appendChild(chip);
+    }
+  }
+
   function submit() {
     var text = promptBox.value.trim();
-    if ((!text && currentAttachments.length === 0) || busy) return;
+    if ((!text && currentAttachments.length === 0) || busy || uploadingCount > 0) return;
     promptBox.value = '';
     promptBox.style.height = '38px';
     promptBox.style.overflowY = 'hidden';
@@ -2378,13 +2582,11 @@ export const PLAYGROUND_HTML = /* html */ `<!doctype html>
     var userBubble = el('div', 'msg user');
     if (currentAttachments.length > 0) {
       currentAttachments.forEach(function (att) {
-        var img = document.createElement('img');
-        img.className = 'chat-attachment-thumb';
-        img.src = att.localUrl || att.publicUrl;
-        img.title = 'Bấm để mở ảnh gốc';
-        var link = att.publicUrl;
-        img.onclick = function () { window.open(link, '_blank'); };
-        userBubble.appendChild(img);
+        appendAttachmentBubbleNode(userBubble, {
+          type: att.kind === 'file' ? 'file' : 'image',
+          url: att.kind === 'file' ? att.publicUrl : (att.localUrl || att.publicUrl),
+          name: att.file ? att.file.name : undefined,
+        });
       });
     }
     if (text) {
@@ -2394,15 +2596,22 @@ export const PLAYGROUND_HTML = /* html */ `<!doctype html>
     }
     log.appendChild(userBubble);
 
+    var imageAtts = currentAttachments.filter(function (a) { return a.kind === 'image'; });
+    var fileAtts = currentAttachments.filter(function (a) { return a.kind === 'file'; });
     var payload = {
-      prompt: text || 'Phân tích tài liệu hình ảnh đính kèm',
+      prompt: text || (fileAtts.length > 0 && imageAtts.length === 0
+        ? 'Phân tích file dữ liệu đính kèm'
+        : 'Phân tích tài liệu hình ảnh đính kèm'),
       sessionId: sessionId || undefined,
       workflowId: (workflowSelect && workflowSelect.value) ? workflowSelect.value : undefined,
     };
-    if (currentAttachments.length === 1) {
-      payload.imageUrl = currentAttachments[0].publicUrl;
-    } else if (currentAttachments.length > 1) {
-      payload.images = currentAttachments.map(function (a) { return a.publicUrl; });
+    if (imageAtts.length === 1) {
+      payload.imageUrl = imageAtts[0].publicUrl;
+    } else if (imageAtts.length > 1) {
+      payload.images = imageAtts.map(function (a) { return a.publicUrl; });
+    }
+    if (fileAtts.length > 0) {
+      payload.files = fileAtts.map(function (a) { return a.publicUrl; });
     }
 
     clearAttachments();
@@ -2620,14 +2829,7 @@ export const PLAYGROUND_HTML = /* html */ `<!doctype html>
             var userBubble = el('div', 'msg user');
             if (Array.isArray(turn.attachments) && turn.attachments.length > 0) {
               turn.attachments.forEach(function (att) {
-                if (att.type === 'image' && att.url) {
-                  var img = document.createElement('img');
-                  img.className = 'chat-attachment-thumb';
-                  img.src = att.url;
-                  img.title = 'Bấm để mở ảnh gốc';
-                  img.onclick = function () { window.open(att.url, '_blank'); };
-                  userBubble.appendChild(img);
-                }
+                appendAttachmentBubbleNode(userBubble, att);
               });
             }
             if (turn.text) {
@@ -2818,11 +3020,16 @@ export const PLAYGROUND_HTML = /* html */ `<!doctype html>
     }
   });
 
+  function unwrapApiData(res) {
+    return (res && res.data !== undefined) ? res.data : res;
+  }
+
   function loadIntegrationsStatus() {
     if (!integrationsGrid) return;
     fetch('/api/integrations/status')
       .then(function (res) { return res.json(); })
-      .then(function (items) {
+      .then(function (raw) {
+        var items = unwrapApiData(raw);
         if (!Array.isArray(items)) {
           integrationsGrid.innerHTML = '<div style="color:var(--err);padding:16px;text-align:center;grid-column:1/-1;">Không tải được dữ liệu tích hợp</div>';
           return;
@@ -2883,7 +3090,8 @@ export const PLAYGROUND_HTML = /* html */ `<!doctype html>
   window.__playgroundConnectOAuth = function (provider) {
     fetch('/api/integrations/initiate?provider=' + encodeURIComponent(provider))
       .then(function (r) { return r.json(); })
-      .then(function (data) {
+      .then(function (raw) {
+        var data = unwrapApiData(raw);
         if (!data || !data.authUrl) {
           alert('Không lấy được URL ủy quyền OAuth từ mcp_auth');
           return;
@@ -2904,7 +3112,8 @@ export const PLAYGROUND_HTML = /* html */ `<!doctype html>
   window.__playgroundConfigureForm = function (provider) {
     fetch('/api/integrations/initiate?provider=' + encodeURIComponent(provider))
       .then(function (r) { return r.json(); })
-      .then(function (data) {
+      .then(function (raw) {
+        var data = unwrapApiData(raw);
         if (!data || !data.fields) return;
         if (credentialProviderInput) credentialProviderInput.value = provider;
         if (credentialFormTitle) credentialFormTitle.textContent = 'Cấu hình kết nối ' + provider.toUpperCase();

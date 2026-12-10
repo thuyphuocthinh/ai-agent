@@ -325,6 +325,45 @@ describe('ToolRiskGate', () => {
       );
     });
 
+    it('checkPreflight() mặc định EProviderAuthType.SYSTEM cho provider native dù tool không khai báo authType', async () => {
+      const mockPreflight = {
+        check: jest.fn().mockResolvedValue({
+          ready: true,
+          reason: 'READY',
+          provider: 'native',
+        }),
+        formatActionableMessage: jest.fn(),
+      };
+
+      const gate = new ToolRiskGate({
+        dto: baseDto,
+        mcpTools: [
+          {
+            name: 'read_conversation_artifact',
+            description: 'Read artifact',
+            inputSchema: {},
+          } as McpToolDto,
+        ],
+        toolToProviderMap: new Map([['read_conversation_artifact', 'native']]),
+        strategy: createStrategy(),
+        model: 'gemini-2.0-flash',
+        circuitBreaker,
+        logger,
+        signal: new AbortController().signal,
+        insertAccumulator: new InsertAccumulator(),
+        preflightGuard: mockPreflight as never,
+      });
+
+      const error = await gate.checkPreflight('read_conversation_artifact');
+      expect(error).toBeNull();
+      expect(mockPreflight.check).toHaveBeenCalledWith(
+        'user-1',
+        'native',
+        [],
+        EProviderAuthType.SYSTEM,
+      );
+    });
+
     it('evaluatePolicy() ưu tiên SemanticPolicyEvaluatorService khi được cung cấp', async () => {
       const mockSemanticEvaluator = {
         evaluate: jest.fn().mockResolvedValue({

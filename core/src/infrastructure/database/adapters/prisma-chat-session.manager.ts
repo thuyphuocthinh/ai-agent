@@ -11,8 +11,9 @@ import { sanitizePrismaError } from '../../../common/errors';
 import { ConversationState } from '@prisma/client';
 import { paginateCursor } from '../utils/prisma-paginator.util';
 import { CursorPaginationQueryDto } from '../../../contracts/dtos/pagination.dto';
+import { DEFAULT_DEV_USER_ID } from '../../../constants';
 
-export const DEFAULT_DEV_USER_ID = '00000000-0000-7000-8000-000000000001';
+export { DEFAULT_DEV_USER_ID };
 
 /**
  * PrismaChatSessionManager

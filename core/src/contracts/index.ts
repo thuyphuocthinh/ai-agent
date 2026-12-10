@@ -1,4 +1,5 @@
 export * from './tools/tool-provider.interface';
+export * from './tools/mcp-catalog.interface';
 export * from './streaming/message-sink.interface';
 export * from './memory/conversation-memory-recorder.interface';
 export * from './skill/skill-catalog-reader.interface';
@@ -19,6 +20,7 @@ export * from './engine/pipeline-chaining.interface';
 export * from './engine/parallel-fanout.interface';
 export * from './engine/deterministic-graph.interface';
 export * from './engine/tool-reflection.interface';
+export * from './engine/tool-execution.types';
 export * from './engine/critic-reflection.interface';
 export * from './dtos';
 export * from './streaming/vercel-ui-stream.adapter';

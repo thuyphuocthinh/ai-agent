@@ -47,6 +47,11 @@ describe('ReadConversationArtifactTool', () => {
     expect(res.content[0].text).toContain('missing');
   });
 
+  it('clarifies in description that it only reads saved_to_artifact files and not /tmp/artifacts/{turnId}/', () => {
+    expect(tool.description).toContain('saved_to_artifact');
+    expect(tool.description).toContain('/tmp/artifacts/{turnId}/');
+  });
+
   it('reads artifact slice by offsetChars and limitChars cleanly', async () => {
     mockStore.read.mockResolvedValueOnce('0123456789ABCDEF');
 

@@ -10,6 +10,7 @@ import {
 import { RpcException } from '@nestjs/microservices';
 import type { UIMessageChunk } from 'ai';
 import {
+  ATTACHMENT_CONSTANTS,
   EApprovalAction,
   ECheckpointKind,
   EMessageRole,
@@ -65,6 +66,7 @@ import {
   ApprovalRequestNotFoundException,
 } from '../../common/errors';
 import { ImagePromptEnricherUtil } from '../../common/text/image-prompt-enricher.util';
+import { buildTurnAttachmentRefs } from '../../common/text/attachment-file.util';
 import { IChatSession } from '../../contracts/session/chat-session.interface';
 import { AgentCancellationService } from '../../engine/cancellation/agent-cancellation.service';
 
@@ -253,19 +255,24 @@ export class ChatService {
    * Bóc tách thông tin file đính kèm từ ChatInputOptions.
    */
   private resolveAttachments(options: ChatInputOptions): IMessageAttachment[] | undefined {
+    const items: IMessageAttachment[] = [];
     if (options.images && options.images.length > 0) {
-      return options.images.map((url) => ({ type: 'image', url }));
-    }
-    if (options.imageUrl) {
-      return [{ type: 'image', url: options.imageUrl }];
-    }
-    if (options.imageBase64) {
+      options.images.forEach((url) => items.push({ type: 'image', url }));
+    } else if (options.imageUrl) {
+      items.push({ type: 'image', url: options.imageUrl });
+    } else if (options.imageBase64) {
       const url = options.imageBase64.startsWith('data:')
         ? options.imageBase64
         : `data:image/png;base64,${options.imageBase64}`;
-      return [{ type: 'image', url }];
+      items.push({ type: 'image', url });
     }
-    return undefined;
+    for (const ref of buildTurnAttachmentRefs(
+      options.files,
+      ATTACHMENT_CONSTANTS.MIME_BY_EXTENSION,
+    )) {
+      items.push({ type: 'file', ...ref });
+    }
+    return items.length > 0 ? items : undefined;
   }
 
   /**
@@ -284,6 +291,10 @@ export class ChatService {
   ): void {
     const channelType = options.channelType ?? session.channelType ?? 'web';
     const sessionType = options.sessionType ?? session.sessionType ?? channelType;
+    const attachedFiles = buildTurnAttachmentRefs(
+      options.files,
+      ATTACHMENT_CONSTANTS.MIME_BY_EXTENSION,
+    );
 
     const data: IProcessAiTriggerJobData = {
       userId: session.userId,
@@ -297,6 +308,7 @@ export class ChatService {
       channelType,
       workflowId: options.workflowId,
       prompt,
+      ...(attachedFiles.length > 0 ? { attachedFiles } : {}),
       ...(options.authHeader ? { authHeader: options.authHeader } : {}),
       ...(options.allowedProviders?.length
         ? { allowedProviders: options.allowedProviders }

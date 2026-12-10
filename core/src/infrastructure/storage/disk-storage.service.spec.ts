@@ -66,4 +66,30 @@ describe('DiskStorageService', () => {
       service.getFile('../../secret.env'),
     ).rejects.toThrow(BadRequestException);
   });
+
+  it('phục vụ đúng MIME type cho file .csv và .xlsx từ ATTACHMENT_CONSTANTS', async () => {
+    const csvStream = {
+      async *[Symbol.asyncIterator]() {
+        yield Buffer.from('id,total\n1,100\n');
+      },
+    };
+    await service.saveStream('attachments/orders.csv', csvStream, 'text/csv');
+    const csvFile = await service.getFile('attachments/orders.csv');
+    expect(csvFile.contentType).toBe('text/csv');
+
+    const xlsxStream = {
+      async *[Symbol.asyncIterator]() {
+        yield Buffer.from([0x50, 0x4b, 0x03, 0x04]);
+      },
+    };
+    await service.saveStream(
+      'attachments/ledger.xlsx',
+      xlsxStream,
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    );
+    const xlsxFile = await service.getFile('attachments/ledger.xlsx');
+    expect(xlsxFile.contentType).toBe(
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    );
+  });
 });

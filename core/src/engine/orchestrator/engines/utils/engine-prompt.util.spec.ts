@@ -98,5 +98,37 @@ describe('engine prompts (golden)', () => {
       expect(prompt).toContain(`- Kết quả thực thi thực tế: ${'x'.repeat(1500)}\n`);
       expect(prompt).not.toContain('x'.repeat(1501));
     });
+
+    it('preserves tail summary and artifacts manifest from prior compute steps instead of slicing at 350 chars', () => {
+      const longComputePreview = JSON.stringify({
+        stdout: `${'RAW_LINE '.repeat(80)}FINAL_SUMMARY: valid=42, errors=9`,
+        stderr: '',
+        exitCode: 0,
+        timedOut: false,
+        artifacts: [
+          {
+            filename: 'error_rows.csv',
+            rowCount: 9,
+            columns: ['order_id', 'error_reason'],
+            preview: ['DH-2026-005,trùng mã đơn'],
+          },
+        ],
+      });
+
+      const prompt = buildApprovalFollowUpPrompt({
+        ...input,
+        priorToolCalls: [
+          {
+            tool: 'compute.run_python',
+            status: 'success' as never,
+            resultPreview: longComputePreview,
+          },
+        ],
+      });
+
+      expect(prompt).toContain('FINAL_SUMMARY: valid=42, errors=9');
+      expect(prompt).toContain('error_rows.csv');
+      expect(prompt).toContain('DH-2026-005,trùng mã đơn');
+    });
   });
 });

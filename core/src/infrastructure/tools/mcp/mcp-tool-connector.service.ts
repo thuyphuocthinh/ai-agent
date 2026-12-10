@@ -27,6 +27,7 @@ import { PiiScrubberUtil } from '../../../common/text/pii/pii-scrubber.util';
 import { DynamicToolRegistryService } from '../dynamic/dynamic-tool-registry.service';
 import { DynamicToolExecutorService } from '../dynamic/dynamic-tool-executor.service';
 import { NativeToolRegistryService } from '../native/native-tool-registry.service';
+import { McpCatalogClientService } from './mcp-catalog-client.service';
 
 const MCP_CALL_TIMEOUT_MS = 30_000;
 const MCP_CLIENT_IDLE_TTL_MS = 600_000;
@@ -87,6 +88,8 @@ export class McpToolConnectorService implements IToolProvider {
     private readonly dynamicExecutor?: DynamicToolExecutorService,
     @Optional()
     private readonly nativeRegistry?: NativeToolRegistryService,
+    @Optional()
+    private readonly catalogClient?: McpCatalogClientService,
   ) {}
 
   private async getClient(provider: string, ownerId?: string): Promise<Client> {
@@ -113,8 +116,10 @@ export class McpToolConnectorService implements IToolProvider {
     provider: string,
     ownerId?: string,
   ): Promise<Client> {
-    const entry = AGENT_REGISTRY[provider];
-    if (!entry?.endpoint) {
+    const endpoint =
+      AGENT_REGISTRY[provider]?.endpoint ??
+      (await this.catalogClient?.resolveEndpoint(provider));
+    if (!endpoint) {
       throw new RpcException(ORCHESTRATION_ERROR.AGENT_NOT_REGISTERED);
     }
 
@@ -125,7 +130,7 @@ export class McpToolConnectorService implements IToolProvider {
 
     const client = new Client({ name: 'orchestration', version: '1.0.0' });
     const transport = new StreamableHTTPClientTransport(
-      new URL(entry.endpoint),
+      new URL(endpoint),
       {
         requestInit: { headers },
         fetch: async (input, init) => {
@@ -144,7 +149,7 @@ export class McpToolConnectorService implements IToolProvider {
       `MCP connect() timeout sau ${MCP_CALL_TIMEOUT_MS / 1000}s (provider=${provider})`,
     );
 
-    this.logger.log(`Connected MCP client for provider "${provider}" at ${entry.endpoint}`);
+    this.logger.log(`Connected MCP client for provider "${provider}" at ${endpoint}`);
     return client;
   }
 
@@ -353,7 +358,7 @@ export class McpToolConnectorService implements IToolProvider {
             { signal: effectiveSignal },
           );
           const result = raw as CallToolResponseDto;
-          return this.scrubToolResult(result);
+          return this.scrubToolResult(result, provider);
         },
         3,
         effectiveSignal,
@@ -392,15 +397,19 @@ export class McpToolConnectorService implements IToolProvider {
     return content;
   }
 
-  private scrubToolResult(result: CallToolResponseDto): CallToolResponseDto {
+  private scrubToolResult(
+    result: CallToolResponseDto,
+    provider: string,
+  ): CallToolResponseDto {
     if (!result.content || !Array.isArray(result.content)) return result;
+    const secretsOnly = provider === 'compute';
     return {
       ...result,
       content: result.content.map((item) => {
         if (item.type !== 'text' || typeof item.text !== 'string') return item;
         return {
           ...item,
-          text: PiiScrubberUtil.scrub(item.text) as string,
+          text: PiiScrubberUtil.scrubTextOrJson(item.text, { secretsOnly }),
         };
       }),
     };

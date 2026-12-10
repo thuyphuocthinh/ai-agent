@@ -30,8 +30,9 @@ export class StorageController {
   @Post('presigned-url')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
-    summary: 'Sinh Pre-signed URL để tải ảnh tài liệu trực tiếp lên Cloud Storage',
-    description: 'Hỗ trợ các định dạng ảnh: PNG, JPEG, WEBP, GIF. Trả về uploadUrl (PUT) và publicUrl.',
+    summary: 'Sinh Pre-signed URL để tải tệp hoặc ảnh tài liệu trực tiếp lên Cloud Storage',
+    description:
+      'Hỗ trợ ảnh (PNG, JPEG, WEBP, GIF) và file dữ liệu (.csv, .xlsx). Trả về uploadUrl (PUT) và publicUrl.',
   })
   @ApiOkResponse({ type: PresignedUrlResponseDto })
   async createPresignedUrl(
@@ -42,7 +43,12 @@ export class StorageController {
 
   @Put('local/:folder/:filename')
   @HttpCode(HttpStatus.OK)
-  @ApiConsumes('application/octet-stream', 'image/*')
+  @ApiConsumes(
+    'application/octet-stream',
+    'image/*',
+    'text/csv',
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  )
   async uploadLocalFile(
     @Param('folder') folder: string,
     @Param('filename') filename: string,

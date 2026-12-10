@@ -1,6 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import { IsIn, IsNotEmpty, IsOptional, IsPositive, IsString } from 'class-validator';
+import { ATTACHMENT_CONSTANTS } from '@agent/core/constants';
 
 export const ALLOWED_IMAGE_MIME_TYPES = [
   'image/jpeg',
@@ -11,12 +12,19 @@ export const ALLOWED_IMAGE_MIME_TYPES = [
 
 export type AllowedImageMimeType = (typeof ALLOWED_IMAGE_MIME_TYPES)[number];
 
+export const ALLOWED_UPLOAD_MIME_TYPES = [
+  ...ALLOWED_IMAGE_MIME_TYPES,
+  ...ATTACHMENT_CONSTANTS.ALLOWED_FILE_MIME_TYPES,
+] as const;
+
+export type AllowedUploadMimeType = (typeof ALLOWED_UPLOAD_MIME_TYPES)[number];
+
 const trim = ({ value }: { value: unknown }) =>
   typeof value === 'string' ? value.trim() : value;
 
 export class PresignedUrlRequestDto {
   @ApiProperty({
-    description: 'Tên file gốc bao gồm phần mở rộng (ví dụ: invoice.png)',
+    description: 'Tên file gốc bao gồm phần mở rộng (ví dụ: invoice.png hoặc orders.xlsx)',
     example: 'invoice.png',
   })
   @Transform(trim)
@@ -25,14 +33,14 @@ export class PresignedUrlRequestDto {
   filename: string;
 
   @ApiProperty({
-    description: 'MIME type của ảnh cần tải lên',
-    enum: ALLOWED_IMAGE_MIME_TYPES,
+    description: 'MIME type của file cần tải lên (hỗ trợ ảnh và .csv/.xlsx)',
+    enum: ALLOWED_UPLOAD_MIME_TYPES,
     example: 'image/png',
   })
   @Transform(trim)
   @IsString()
-  @IsIn(ALLOWED_IMAGE_MIME_TYPES as unknown as string[], {
-    message: `Chỉ hỗ trợ các định dạng ảnh: ${ALLOWED_IMAGE_MIME_TYPES.join(', ')}`,
+  @IsIn(ALLOWED_UPLOAD_MIME_TYPES as unknown as string[], {
+    message: `Chỉ hỗ trợ các định dạng: ${ALLOWED_UPLOAD_MIME_TYPES.join(', ')}`,
   })
   contentType: string;
 

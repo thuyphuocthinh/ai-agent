@@ -66,6 +66,28 @@ export class ArtifactTmpManagerService
     return targetPath;
   }
 
+  async saveBinaryFile(
+    turnId: string,
+    filename: string,
+    buffer: Buffer,
+  ): Promise<string> {
+    const targetPath = this.resolveAndValidateSafePath(turnId, filename);
+    const turnDir = path.dirname(targetPath);
+    if (!fs.existsSync(turnDir)) {
+      await fs.promises.mkdir(turnDir, { recursive: true });
+    }
+    await fs.promises.writeFile(targetPath, buffer);
+    return targetPath;
+  }
+
+  async readRawFile(turnId: string, filenameOrPath: string): Promise<Buffer> {
+    const targetPath = this.resolveAndValidateSafePath(turnId, filenameOrPath);
+    if (!fs.existsSync(targetPath)) {
+      throw new Error(`File không tồn tại: ${targetPath}`);
+    }
+    return fs.promises.readFile(targetPath);
+  }
+
   async readJsonFromFile<T = unknown>(
     turnId: string,
     filenameOrPath: string,

@@ -9,6 +9,7 @@ export * from './adapters/in-memory-idempotency.store';
 export * from './adapters/in-memory-escalation.store';
 export * from './errors';
 export * from './guardrails/prompt-injection.guard';
+export * from './preflight/mcp-auth-connection.resolver';
 export * from './preflight/provider-preflight.guard';
 export * from './policy/policy-rule.interface';
 export * from './policy/business-policy.engine';
