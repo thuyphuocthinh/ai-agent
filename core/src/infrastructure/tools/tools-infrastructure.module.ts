@@ -21,11 +21,18 @@ import { DynamicProviderService } from './dynamic/dynamic-provider.service';
 import { NativeToolRegistryService } from './native/native-tool-registry.service';
 import { ProviderSummaryService } from './dynamic/provider-summary.service';
 import { StorageModule } from '../storage/storage.module';
+import { HttpInfrastructureModule } from '../http/http-infrastructure.module';
 
 const MOCK_TOOLS = process.env.MOCK_TOOLS === 'true';
 
 @Module({
-  imports: [DatabaseModule, ResilienceModule, EmbeddingModule, StorageModule],
+  imports: [
+    DatabaseModule,
+    ResilienceModule,
+    EmbeddingModule,
+    StorageModule,
+    HttpInfrastructureModule,
+  ],
   providers: [
     McpAuthClientService,
     McpCatalogClientService,
@@ -73,6 +80,7 @@ const MOCK_TOOLS = process.env.MOCK_TOOLS === 'true';
     NativeToolRegistryService,
     DynamicProviderService,
     ProviderSummaryService,
+    HttpInfrastructureModule,
   ],
 })
 export class ToolsInfrastructureModule {}

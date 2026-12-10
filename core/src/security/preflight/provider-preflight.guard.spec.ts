@@ -114,6 +114,15 @@ describe('ProviderPreflightGuard', () => {
     );
     expect(pubResult.ready).toBe(true);
     expect(pubResult.reason).toBe(EPreflightStatus.READY);
+
+    const delegatedResult = await guard.check(
+      'user-1',
+      'ecom_guest',
+      [],
+      EProviderAuthType.DELEGATED,
+    );
+    expect(delegatedResult.ready).toBe(true);
+    expect(delegatedResult.reason).toBe(EPreflightStatus.READY);
     expect(resolver.getUserConnection).not.toHaveBeenCalled();
   });
 

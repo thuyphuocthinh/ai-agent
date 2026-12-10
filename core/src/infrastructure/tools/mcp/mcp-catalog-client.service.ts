@@ -1,7 +1,23 @@
-import { Injectable, Logger } from '@nestjs/common';
-import axios from 'axios';
-import type { McpProviderCatalogItem } from '../../../contracts/tools/mcp-catalog.interface';
+import { Inject, Injectable, Logger } from '@nestjs/common';
+import {
+  EXTERNAL_HTTP_CLIENT,
+  type IExternalHttpClient,
+} from '../../../contracts/http/external-http-client.interface';
+import type {
+  ExternalMcpCatalogSource,
+  McpCatalogConnectionTarget,
+  McpProviderCatalogItem,
+} from '../../../contracts/tools/mcp-catalog.interface';
 import { AGENT_REGISTRY } from '../dynamic/agents.registry';
+import {
+  buildCatalogConnectionTarget,
+  collectMcpCatalogSources,
+  extractCatalogProviders,
+  mergeCatalogEntries,
+  resolvePrimaryMcpBaseUrl,
+  tryExtractUrlOrigin,
+  type ResolvedCatalogEntry,
+} from './utils/mcp-catalog.util';
 
 const CATALOG_CACHE_TTL_MS = 60_000;
 const CATALOG_FETCH_TIMEOUT_MS = 3_000;
@@ -9,51 +25,31 @@ const CATALOG_FETCH_TIMEOUT_MS = 3_000;
 @Injectable()
 export class McpCatalogClientService {
   private readonly logger = new Logger(McpCatalogClientService.name);
-  private cachedItems: McpProviderCatalogItem[] | null = null;
+  private cachedEntries: ResolvedCatalogEntry[] | null = null;
   private cachedAt = 0;
-  private inFlight: Promise<McpProviderCatalogItem[]> | null = null;
+  private inFlight: Promise<ResolvedCatalogEntry[]> | null = null;
+
+  constructor(
+    @Inject(EXTERNAL_HTTP_CLIENT)
+    private readonly httpClient: IExternalHttpClient,
+  ) {}
 
   clearCache(): void {
-    this.cachedItems = null;
+    this.cachedEntries = null;
     this.cachedAt = 0;
     this.inFlight = null;
   }
 
-  /**
-   * Xác định origin của mcp_server từ MCP_SERVER_BASE_URL hoặc bất kỳ biến AGENT_*_URL
-   * nào trỏ tới /mcp/<domain>.
-   */
   resolveBaseUrl(): string | undefined {
-    const explicit = process.env.MCP_SERVER_BASE_URL?.trim();
-    if (explicit) return explicit.replace(/\/+$/, '');
-
-    for (const entry of Object.values(AGENT_REGISTRY)) {
-      const endpoint = entry.endpoint?.trim();
-      if (!endpoint || !/\/mcp\/[^/]+$/i.test(endpoint)) continue;
-      try {
-        return new URL(endpoint).origin;
-      } catch {
-        // Bỏ qua URL không hợp lệ (VD mock://...)
-      }
-    }
-    return undefined;
+    return resolvePrimaryMcpBaseUrl(
+      process.env.MCP_SERVER_BASE_URL,
+      Object.values(AGENT_REGISTRY),
+    );
   }
 
   async getProviders(): Promise<McpProviderCatalogItem[]> {
-    if (process.env.MOCK_TOOLS === 'true') {
-      return [];
-    }
-    if (this.cachedItems && Date.now() - this.cachedAt < CATALOG_CACHE_TTL_MS) {
-      return this.cachedItems;
-    }
-    if (this.inFlight) {
-      return this.inFlight;
-    }
-
-    this.inFlight = this.fetchCatalog().finally(() => {
-      this.inFlight = null;
-    });
-    return this.inFlight;
+    const entries = await this.getResolvedEntries();
+    return entries.map((entry) => entry.item);
   }
 
   async getProviderMap(): Promise<ReadonlyMap<string, McpProviderCatalogItem>> {
@@ -61,49 +57,90 @@ export class McpCatalogClientService {
     return new Map(list.map((item) => [item.id, item]));
   }
 
-  async resolveEndpoint(providerId: string): Promise<string | undefined> {
+  async resolveConnectionTarget(
+    providerId: string,
+  ): Promise<McpCatalogConnectionTarget | undefined> {
     const staticEndpoint = AGENT_REGISTRY[providerId]?.endpoint;
-    if (staticEndpoint) return staticEndpoint;
+    if (staticEndpoint) return { endpoint: staticEndpoint };
 
-    const baseUrl = this.resolveBaseUrl();
-    if (!baseUrl) return undefined;
-
-    const map = await this.getProviderMap();
-    const item = map.get(providerId);
-    if (!item?.endpointPath) return undefined;
-
-    const path = item.endpointPath.startsWith('/')
-      ? item.endpointPath
-      : `/${item.endpointPath}`;
-    return `${baseUrl}${path}`;
+    const entries = await this.getResolvedEntries();
+    return buildCatalogConnectionTarget(
+      entries.find((entry) => entry.item.id === providerId),
+    );
   }
 
-  private async fetchCatalog(): Promise<McpProviderCatalogItem[]> {
-    const baseUrl = this.resolveBaseUrl();
-    if (!baseUrl) {
+  async resolveEndpoint(providerId: string): Promise<string | undefined> {
+    return (await this.resolveConnectionTarget(providerId))?.endpoint;
+  }
+
+  private async getResolvedEntries(): Promise<ResolvedCatalogEntry[]> {
+    if (process.env.MOCK_TOOLS === 'true') return [];
+    if (
+      this.cachedEntries &&
+      Date.now() - this.cachedAt < CATALOG_CACHE_TTL_MS
+    ) {
+      return this.cachedEntries;
+    }
+    if (this.inFlight) return this.inFlight;
+
+    this.inFlight = this.fetchAllCatalogs().finally(() => {
+      this.inFlight = null;
+    });
+    return this.inFlight;
+  }
+
+  private async fetchAllCatalogs(): Promise<ResolvedCatalogEntry[]> {
+    const sources = collectMcpCatalogSources({
+      primaryBaseUrl: this.resolveBaseUrl(),
+      primaryApiKey: process.env.MCP_SERVER_INTERNAL_API_KEY,
+      externalCatalogsJson: process.env.EXTERNAL_MCP_CATALOGS,
+      externalCatalogUrls: process.env.EXTERNAL_MCP_CATALOG_URLS,
+      onInvalidJson: (msg) =>
+        this.logger.warn(`EXTERNAL_MCP_CATALOGS JSON không hợp lệ: ${msg}`),
+    });
+    if (sources.length === 0) return [];
+
+    const batches = await Promise.all(
+      sources.map((source) => this.fetchSingleCatalog(source)),
+    );
+    const merged = mergeCatalogEntries(batches);
+
+    if (merged.length > 0 || !this.cachedEntries) {
+      this.cachedEntries = merged;
+      this.cachedAt = Date.now();
+    }
+    return merged;
+  }
+
+  private async fetchSingleCatalog(
+    source: ExternalMcpCatalogSource,
+  ): Promise<ResolvedCatalogEntry[]> {
+    const origin = tryExtractUrlOrigin(source.catalogUrl);
+    if (!origin) {
+      this.logger.warn(`Bỏ qua catalogUrl không hợp lệ: ${source.catalogUrl}`);
       return [];
     }
 
+    const apiKey =
+      source.apiKey ?? process.env.MCP_SERVER_INTERNAL_API_KEY ?? '';
     try {
-      const res = await axios.get<{ providers?: McpProviderCatalogItem[] }>(
-        `${baseUrl}/providers`,
-        {
-          timeout: CATALOG_FETCH_TIMEOUT_MS,
-          headers: {
-            'X-Internal-Api-Key': process.env.MCP_SERVER_INTERNAL_API_KEY ?? '',
-          },
-        },
-      );
-      const list = Array.isArray(res.data?.providers) ? res.data.providers : [];
-      this.cachedItems = list;
-      this.cachedAt = Date.now();
-      return list;
+      const payload = await this.httpClient.requestJson<unknown>({
+        url: source.catalogUrl,
+        method: 'GET',
+        timeoutMs: CATALOG_FETCH_TIMEOUT_MS,
+        headers: { 'X-Internal-Api-Key': apiKey },
+      });
+      return extractCatalogProviders(payload).map((item) => ({
+        item,
+        origin,
+        apiKey: source.apiKey,
+      }));
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : String(error);
       this.logger.warn(
-        `Không thể nạp catalog /providers từ mcp_server (${baseUrl}): ${message}`,
+        `Không thể nạp catalog từ "${source.catalogUrl}": ${message}`,
       );
-      return this.cachedItems ?? [];
+      return [];
     }
   }
 }

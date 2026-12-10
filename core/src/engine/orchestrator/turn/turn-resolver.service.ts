@@ -74,7 +74,11 @@ export class TurnResolverService {
           ? Promise.resolve(data.prompt)
           : this.messageSink.getMessageText({ id: messageId, userId }),
         this.agentDiscovery
-          ? this.agentDiscovery.getAvailableAgents(userId, workspaceId)
+          ? this.agentDiscovery.getAvailableAgents(
+              userId,
+              workspaceId,
+              data.allowedProviders,
+            )
           : this.supervisor.getAvailableAgents(userId, workspaceId),
         this.resolveContextTurns(
           conversationId,

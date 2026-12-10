@@ -60,26 +60,6 @@ export const AGENT_REGISTRY: Record<string, AgentRegistryEntry> = {
     label: 'Python Compute',
     endpoint: process.env.AGENT_COMPUTE_URL,
   },
-  ecom_guest: {
-    label: 'Ecom Storefront Guest',
-    endpoint: process.env.AGENT_ECOM_GUEST_URL,
-  },
-  ecom_customer: {
-    label: 'Ecom Storefront Customer',
-    endpoint: process.env.AGENT_ECOM_CUSTOMER_URL,
-  },
-  ecom_ops_orders: {
-    label: 'Ecom Ops Orders',
-    endpoint: process.env.AGENT_ECOM_OPS_ORDERS_URL,
-  },
-  ecom_ops_inventory: {
-    label: 'Ecom Ops Inventory',
-    endpoint: process.env.AGENT_ECOM_OPS_INVENTORY_URL,
-  },
-  ecom_ops_analytics: {
-    label: 'Ecom Ops Analytics',
-    endpoint: process.env.AGENT_ECOM_OPS_ANALYTICS_URL,
-  },
 };
 
 if (process.env.MOCK_TOOLS === 'true') {

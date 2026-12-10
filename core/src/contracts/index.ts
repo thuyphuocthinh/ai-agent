@@ -1,5 +1,6 @@
 export * from './tools/tool-provider.interface';
 export * from './tools/mcp-catalog.interface';
+export * from './http/external-http-client.interface';
 export * from './streaming/message-sink.interface';
 export * from './memory/conversation-memory-recorder.interface';
 export * from './skill/skill-catalog-reader.interface';

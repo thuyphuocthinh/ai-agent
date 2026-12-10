@@ -56,6 +56,7 @@ export enum EProviderAuthType {
   OAUTH2 = 'OAUTH2',
   API_KEY = 'API_KEY',
   PUBLIC = 'PUBLIC',
+  DELEGATED = 'DELEGATED',
 }
 
 export enum EPolicyVerdict {

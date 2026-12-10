@@ -116,15 +116,18 @@ export class McpToolConnectorService implements IToolProvider {
     provider: string,
     ownerId?: string,
   ): Promise<Client> {
-    const endpoint =
-      AGENT_REGISTRY[provider]?.endpoint ??
-      (await this.catalogClient?.resolveEndpoint(provider));
-    if (!endpoint) {
+    const staticEndpoint = AGENT_REGISTRY[provider]?.endpoint;
+    const target = staticEndpoint
+      ? { endpoint: staticEndpoint }
+      : await this.catalogClient?.resolveConnectionTarget(provider);
+    if (!target?.endpoint) {
       throw new RpcException(ORCHESTRATION_ERROR.AGENT_NOT_REGISTERED);
     }
+    const { endpoint, apiKey } = target;
 
     const headers: Record<string, string> = {
-      'X-Internal-Api-Key': process.env.MCP_SERVER_INTERNAL_API_KEY ?? '',
+      'X-Internal-Api-Key':
+        apiKey ?? process.env.MCP_SERVER_INTERNAL_API_KEY ?? '',
     };
     if (ownerId) headers['X-Owner-Id'] = ownerId;
 
@@ -276,7 +279,20 @@ export class McpToolConnectorService implements IToolProvider {
       { cacheKey, ttlMs, ownerId: effectiveOwnerId },
     );
 
-    return tools;
+    const catalogMap = await this.catalogClient?.getProviderMap();
+    const catalogAuth = catalogMap?.get(provider)?.authType;
+    const mappedAuthType =
+      catalogAuth === 'delegated'
+        ? 'DELEGATED'
+        : catalogAuth === 'system'
+          ? 'SYSTEM'
+          : undefined;
+    if (!mappedAuthType) {
+      return tools;
+    }
+    return tools.map((tool) =>
+      tool.authType ? tool : { ...tool, authType: mappedAuthType },
+    );
   }
 
   async getResources(

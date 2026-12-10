@@ -45,10 +45,11 @@ export class ProviderPreflightGuard {
   ): Promise<ProviderCapabilityCheckResult> {
     const normalizedProvider = provider.toLowerCase();
 
-    // 1. Dịch vụ hạ tầng nội bộ (SYSTEM) hoặc tài nguyên công khai (PUBLIC)
+    // 1. Dịch vụ hạ tầng nội bộ (SYSTEM), tài nguyên công khai (PUBLIC), hoặc token ủy quyền động (DELEGATED)
     if (
       authType === EProviderAuthType.SYSTEM ||
-      authType === EProviderAuthType.PUBLIC
+      authType === EProviderAuthType.PUBLIC ||
+      authType === EProviderAuthType.DELEGATED
     ) {
       return {
         ready: true,

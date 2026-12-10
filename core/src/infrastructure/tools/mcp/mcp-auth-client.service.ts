@@ -1,14 +1,17 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import { RpcException } from '@nestjs/microservices';
-import axios from 'axios';
 import { ORCHESTRATION_ERROR } from '../../../constants';
-import { AGENT_REGISTRY } from '../dynamic/agents.registry';
+import {
+  EXTERNAL_HTTP_CLIENT,
+  type IExternalHttpClient,
+} from '../../../contracts/http/external-http-client.interface';
 import {
   InitiateConnectRequestDto,
   InitiateConnectResponseDto,
   ProviderStatusDto,
   SubmitCredentialsRequestDto,
 } from '../../../contracts/dtos/mcp-auth.dto';
+import { AGENT_REGISTRY } from '../dynamic/agents.registry';
 
 @Injectable()
 export class McpAuthClientService {
@@ -16,7 +19,10 @@ export class McpAuthClientService {
   private readonly baseUrl = process.env.MCP_AUTH_BASE_URL;
   private readonly basicAuthHeader: string | undefined;
 
-  constructor() {
+  constructor(
+    @Inject(EXTERNAL_HTTP_CLIENT)
+    private readonly httpClient: IExternalHttpClient,
+  ) {
     const clientId = process.env.MCP_AUTH_CLIENT_ID;
     const clientSecret = process.env.MCP_AUTH_CLIENT_SECRET;
     this.basicAuthHeader =
@@ -25,14 +31,13 @@ export class McpAuthClientService {
         : undefined;
   }
 
-  private extractData<T>(res: { data?: unknown }, context: string): T {
-    const body = res.data as { data?: T } | undefined;
-    if (!body || body.data === undefined) {
+  private extractData<T>(payload: { data?: unknown }, context: string): T {
+    if (!payload || payload.data === undefined) {
       throw new Error(
         `mcp-auth response for ${context} is missing the "data" field`,
       );
     }
-    return body.data;
+    return payload.data as T;
   }
 
   async getConnectionStatus(ownerId: string): Promise<ProviderStatusDto[]> {
@@ -48,19 +53,25 @@ export class McpAuthClientService {
       return [];
     }
     try {
-      const res = await axios.get(`${this.baseUrl}/connect/status`, {
-        params: { owner_id: ownerId },
+      const payload = await this.httpClient.requestJson<{ data?: unknown }>({
+        url: `${this.baseUrl}/connect/status`,
+        method: 'GET',
+        query: { owner_id: ownerId },
         headers: { Authorization: this.basicAuthHeader },
       });
-      const data = this.extractData<ProviderStatusDto[]>(res, 'connect/status');
+      const data = this.extractData<ProviderStatusDto[]>(
+        payload,
+        'connect/status',
+      );
       if (!Array.isArray(data)) {
         throw new Error(
           'mcp-auth response for connect/status: "data" is not an array',
         );
       }
       return data;
-    } catch (error: any) {
-      this.logger.error(`getConnectionStatus failed: ${error.message}`);
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.logger.error(`getConnectionStatus failed: ${message}`);
       throw new RpcException(ORCHESTRATION_ERROR.MCP_AUTH_REQUEST_FAILED);
     }
   }
@@ -74,45 +85,53 @@ export class McpAuthClientService {
     dto: InitiateConnectRequestDto,
   ): Promise<InitiateConnectResponseDto> {
     try {
-      const res = await axios.get(`${this.baseUrl}/connect/initiate`, {
-        params: { owner_id: dto.ownerId, provider: dto.provider },
+      const payload = await this.httpClient.requestJson<{ data?: unknown }>({
+        url: `${this.baseUrl}/connect/initiate`,
+        method: 'GET',
+        query: { owner_id: dto.ownerId, provider: dto.provider },
         headers: { Authorization: this.basicAuthHeader },
       });
       return this.extractData<InitiateConnectResponseDto>(
-        res,
+        payload,
         'connect/initiate',
       );
-    } catch (error: any) {
-      this.logger.error(`initiateConnect failed: ${error.message}`);
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.logger.error(`initiateConnect failed: ${message}`);
       throw new RpcException(ORCHESTRATION_ERROR.MCP_AUTH_REQUEST_FAILED);
     }
   }
 
   async submitCredentials(dto: SubmitCredentialsRequestDto): Promise<void> {
     try {
-      await axios.post(
-        `${this.baseUrl}/connect/submit`,
-        {
+      await this.httpClient.requestJson<unknown>({
+        url: `${this.baseUrl}/connect/submit`,
+        method: 'POST',
+        body: {
           owner_id: dto.ownerId,
           provider: dto.provider,
           credentials: dto.credentials,
         },
-        { headers: { Authorization: this.basicAuthHeader } },
-      );
-    } catch (error: any) {
-      this.logger.error(`submitCredentials failed: ${error.message}`);
+        headers: { Authorization: this.basicAuthHeader },
+      });
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.logger.error(`submitCredentials failed: ${message}`);
       throw new RpcException(ORCHESTRATION_ERROR.MCP_AUTH_REQUEST_FAILED);
     }
   }
 
   async disconnectProvider(ownerId: string, provider: string): Promise<void> {
     try {
-      await axios.delete(`${this.baseUrl}/connect/${provider}`, {
-        data: { owner_id: ownerId },
+      await this.httpClient.requestJson<unknown>({
+        url: `${this.baseUrl}/connect/${provider}`,
+        method: 'DELETE',
+        body: { owner_id: ownerId },
         headers: { Authorization: this.basicAuthHeader },
       });
-    } catch (error: any) {
-      this.logger.error(`disconnectProvider failed: ${error.message}`);
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.logger.error(`disconnectProvider failed: ${message}`);
       throw new RpcException(ORCHESTRATION_ERROR.MCP_AUTH_REQUEST_FAILED);
     }
   }

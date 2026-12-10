@@ -633,6 +633,7 @@ export class AutonomousEngine implements IExecutionEngine {
       ? await this.agentDiscovery.getAvailableAgents(
           checkpoint.userId,
           checkpoint.workspaceId,
+          checkpoint.turnContext?.allowedProviders,
         )
       : this.supervisor
       ? await this.supervisor.getAvailableAgents(

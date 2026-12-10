@@ -568,23 +568,6 @@ export const PROVIDER_DESCRIPTIONS: Record<string, string> = {
     'Chạy code Python để tính toán/xử lý dữ liệu chính xác (phần trăm, trung bình, so sánh ngày giờ...) — dùng khi phép tính có thể sai nếu tự làm bằng suy luận ngôn ngữ. Không truy cập được hệ thống/dữ liệu ngoài.',
   kintone:
     'Truy vấn hồ sơ khách hàng doanh nghiệp, tìm kiếm khách hàng, đối soát hợp đồng và dữ liệu CRM Kintone.',
-  ecom_guest:
-    'Tìm kiếm, gợi ý và xem chi tiết sản phẩm công khai trên cửa hàng E-commerce.',
-  ecom_customer:
-    'Hỗ trợ khách hàng tìm sản phẩm, quản lý giỏ hàng, kiểm tra voucher, địa chỉ, ước tính phí giao hàng, tra cứu đơn và chuẩn bị checkout.',
-  ecom_ops_orders:
-    'Tra cứu, lọc và thống kê đơn hàng vận hành trên E-commerce (Ops/CSKH).',
-  ecom_ops_inventory:
-    'Kiểm tra tồn kho SKU và cảnh báo hàng sắp hết trong kho E-commerce.',
-  ecom_ops_analytics:
-    'Truy vấn KPI doanh thu, biểu đồ và top sản phẩm bán chạy trên E-commerce.',
 };
 
-export const SYSTEM_MCP_PROVIDERS = [
-  'compute',
-  'ecom_guest',
-  'ecom_customer',
-  'ecom_ops_orders',
-  'ecom_ops_inventory',
-  'ecom_ops_analytics',
-] as const;
+export const SYSTEM_MCP_PROVIDERS = ['compute'] as const;

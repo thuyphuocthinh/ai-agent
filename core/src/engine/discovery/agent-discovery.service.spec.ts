@@ -135,6 +135,35 @@ describe('AgentDiscoveryService', () => {
       expect(mockMcpAuthClient.getConnectionStatus).not.toHaveBeenCalled();
       expect(mockDynamicProviderDb.getProvidersByUser).not.toHaveBeenCalled();
     });
+
+    it('hides delegated providers by default and exposes them only when requested in allowedProviders', async () => {
+      mockCatalogClient.getProviderMap.mockResolvedValue(
+        new Map([
+          [
+            'ecom_guest',
+            {
+              id: 'ecom_guest',
+              label: 'Ecom Storefront Guest',
+              description: 'Storefront public catalog',
+              authType: 'delegated',
+              endpointPath: '/api/v1/internal/mcp/guest',
+            },
+          ],
+        ]),
+      );
+
+      const defaultAgents = await service.getAvailableAgents('user-5');
+      expect(defaultAgents.some((a) => a.provider === 'ecom_guest')).toBe(false);
+
+      const scopedAgents = await service.getAvailableAgents('user-5', undefined, [
+        'ecom_guest',
+      ]);
+      expect(scopedAgents.find((a) => a.provider === 'ecom_guest')).toEqual({
+        provider: 'ecom_guest',
+        label: 'Ecom Storefront Guest',
+        description: 'Storefront public catalog',
+      });
+    });
   });
 
   describe('getSingleAgent', () => {

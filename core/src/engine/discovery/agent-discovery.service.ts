@@ -37,14 +37,26 @@ export class AgentDiscoveryService {
   async getAvailableAgents(
     userId: string,
     workspaceId?: string,
+    allowedProviders?: readonly string[],
   ): Promise<AvailableAgentDto[]> {
     const cacheKey = CACHE.AGENTS.KEYS.AVAILABLE(userId, workspaceId ?? 'default');
 
-    return this.cachedService.getOrSetDetail<AvailableAgentDto[]>(
+    const baseAgents = await this.cachedService.getOrSetDetail<AvailableAgentDto[]>(
       cacheKey,
       CACHE.AGENTS.SETTINGS.AVAILABLE_TTL,
       () => this.fetchAgentsFromSources(userId, workspaceId),
     );
+    if (!allowedProviders || allowedProviders.length === 0) {
+      return baseAgents;
+    }
+
+    const delegatedAgents = await this.resolveDelegatedAgents(
+      allowedProviders,
+      baseAgents,
+    );
+    return delegatedAgents.length > 0
+      ? [...baseAgents, ...delegatedAgents]
+      : baseAgents;
   }
 
   /**
@@ -116,6 +128,28 @@ export class AgentDiscoveryService {
     const systemAgents = this.getSystemAgents(catalogMap);
 
     return [...staticAgents, ...systemAgents, ...dynamicAgents];
+  }
+
+  private async resolveDelegatedAgents(
+    allowedProviders: readonly string[],
+    existingAgents: readonly AvailableAgentDto[],
+  ): Promise<AvailableAgentDto[]> {
+    const existingSet = new Set(existingAgents.map((a) => a.provider));
+    const catalogMap = await this.catalogClient.getProviderMap();
+    const resolved: AvailableAgentDto[] = [];
+
+    for (const providerId of allowedProviders) {
+      if (existingSet.has(providerId)) continue;
+      const entry = catalogMap.get(providerId);
+      if (entry?.authType !== 'delegated') continue;
+      existingSet.add(providerId);
+      resolved.push({
+        provider: entry.id,
+        label: entry.label || entry.id,
+        description: entry.description || '',
+      });
+    }
+    return resolved;
   }
 
   private getSystemAgents(
