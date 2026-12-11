@@ -1,3 +1,4 @@
+import { ECheckpointKind } from '@agent/core/constants';
 import { PrismaCheckpointService } from './prisma-checkpoint.service';
 import { PrismaService } from '../prisma.service';
 import { CheckpointKind, CheckpointStatus, Prisma } from '@prisma/client';
@@ -243,6 +244,54 @@ describe('PrismaCheckpointService', () => {
         expect(error.message).not.toContain('INSERT INTO');
         expect(error.message).not.toContain('reply_message_id');
       }
+    });
+
+    it('maps ECheckpointKind.AUTH_REQUIRED to CheckpointKind.AUTH_REQUIRED and back', async () => {
+      const now = new Date();
+      mockPrisma.checkpoint.create.mockResolvedValue({
+        id: 'cp-auth',
+        replyMessageId: 'reply-auth',
+        userId: 'usr_admin_default',
+        conversationId: 'conv-123',
+        workspaceId: 'default',
+        sessionType: 'web',
+        originalPrompt: 'Đọc sheet',
+        pendingTool: { provider: 'google_sheets', name: 'get_sheet_structure', args: {} },
+        pendingTask: 'Xác thực OAuth2 cho google_sheets',
+        kind: CheckpointKind.AUTH_REQUIRED,
+        riskLevel: null,
+        clarificationQuestion: '/oauth/google_sheets/connect',
+        clarificationCandidates: null,
+        selectedProvider: null,
+        roundsSoFar: [],
+        remainingSteps: [],
+        history: [],
+        turnContext: null,
+        status: CheckpointStatus.PENDING,
+        expiresAt: new Date(now.getTime() + 100000),
+        executionStartedAt: null,
+        toolExecutedAt: null,
+        createdAt: now,
+        updatedAt: now,
+      });
+
+      const res = await service.create({
+        replyMessageId: 'reply-auth',
+        userId: 'usr_admin_default',
+        conversationId: 'conv-123',
+        originalPrompt: 'Đọc sheet',
+        pendingTask: 'Xác thực OAuth2 cho google_sheets',
+        kind: ECheckpointKind.AUTH_REQUIRED,
+      });
+
+      expect(mockPrisma.checkpoint.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            kind: CheckpointKind.AUTH_REQUIRED,
+          }),
+        }),
+      );
+      expect(res.kind).toBe(ECheckpointKind.AUTH_REQUIRED);
     });
   });
 });

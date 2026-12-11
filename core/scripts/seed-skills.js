@@ -14,7 +14,7 @@ const SKILLS = [
     name: 'Thống kê đơn hàng và doanh thu',
     description:
       'Thống kê số lượng đơn hàng và tổng doanh thu theo từng trạng thái thanh toán. Dùng khi người dùng cần xem số liệu thống kê đơn hàng hoặc doanh thu bán hàng.',
-    tools: ['table_schema', 'read_query', 'post_message'],
+    tools: ['get_table_schema', 'execute_read_only_query', 'send_message'],
     tags: ['thống kê đơn', 'doanh thu', 'số lượng đơn', 'báo cáo đơn hàng'],
     metadata: {
       autoLoad: true,
@@ -28,14 +28,14 @@ const SKILLS = [
     },
     instructions: `# Báo cáo tình trạng đơn hàng
 
-1. Gọi \`table_schema\` để xác nhận cột của bảng \`orders\` và \`payments\` (KHÔNG đoán tên cột).
-2. Dùng \`read_query\` đếm đơn và tổng tiền theo \`status\` (GROUP BY status). Chỉ dùng SELECT.
+1. Gọi \`get_table_schema\` để xác nhận cột của bảng \`orders\` và \`payments\` (KHÔNG đoán tên cột).
+2. Dùng \`execute_read_only_query\` đếm đơn và tổng tiền theo \`status\` (GROUP BY status). Chỉ dùng SELECT.
 3. Đối chiếu \`payments\`: liệt kê đơn chưa có thanh toán thành công.
 4. Soạn báo cáo ngắn gọn theo ĐÚNG khuôn dạng:
    - Dòng đầu tiên: "📊 BÁO CÁO ĐƠN HÀNG"
    - Mỗi trạng thái một dòng: "<trạng thái>: <số đơn> đơn — <tổng tiền> đ"
    - Dòng cuối cùng: "Hết báo cáo."
-5. Chỉ đăng lên Slack (\`post_message\`, kênh #ops) khi người dùng yêu cầu rõ; nếu không thì trả báo cáo ngay trong câu trả lời.
+5. Chỉ đăng lên Slack (\`send_message\`, kênh #ops) khi người dùng yêu cầu rõ; nếu không thì trả báo cáo ngay trong câu trả lời.
 
 Lưu ý: số liệu trong báo cáo PHẢI lấy từ kết quả truy vấn, không tự tính nhẩm.`,
   },
@@ -97,7 +97,7 @@ Sau khi ghi:
     name: 'Thông báo sự cố kỹ thuật nội bộ',
     description:
       'Soạn và gửi thông báo khẩn cấp khi hệ thống gặp lỗi kỹ thuật, dịch vụ gián đoạn hoặc trục trặc đường truyền cho quản lý và kênh ops.',
-    tools: ['post_message', 'create_draft'],
+    tools: ['send_message', 'send_email'],
     tags: ['sự cố', 'thông báo', 'khẩn cấp', 'lỗi hệ thống', 'ops'],
     metadata: {
       autoLoad: true,
@@ -119,8 +119,8 @@ Mẫu nội dung bắt buộc (mỗi mục một dòng):
 
 Các bước:
 1. Xác nhận với người dùng mức độ và ảnh hưởng nếu chưa rõ — KHÔNG tự suy đoán nguyên nhân.
-2. Đăng nội dung vào kênh #ops bằng \`post_message\` (cần người dùng duyệt).
-3. Tạo email nháp cho quản lý bằng \`create_draft\` với cùng nội dung; KHÔNG tự gửi email.`,
+2. Đăng nội dung vào kênh #ops bằng \`send_message\` (cần người dùng duyệt HITL).
+3. Chỉ gọi \`send_email\` cho quản lý khi người dùng yêu cầu rõ (vẫn dừng chờ duyệt HITL); nếu không chỉ trình bày bản nháp trong câu trả lời.`,
   },
   {
     slug: 'template-preserving-etl',
@@ -173,6 +173,125 @@ Khi xử lý tác vụ trích xuất dữ liệu lớn và nạp vào Google She
    - Nếu \`error_rows.csv\` được tạo ra ở Bước 3, gọi \`upload_artifact_file\` để đẩy lên Google Drive và gửi link \`webViewLink\` cho người dùng.
    - Sau khi hoàn thành cập nhật, hãy trả lời người dùng bằng câu trả lời tự nhiên, thân thiện bằng tiếng Việt, thông báo rõ số dòng/cột đã cập nhật và trạng thái hoàn thành.
    - Tuyệt đối KHÔNG trả về chuỗi JSON thô từ tool.`,
+  },
+  {
+    slug: 'receipt-to-ledger',
+    name: 'Hạch toán hóa đơn & chứng từ vào sổ Google Sheets',
+    description:
+      'Đọc 1 hoặc nhiều ảnh hóa đơn/biên lai thanh toán (OCR), kiểm chéo tổng tiền trước thuế + VAT bằng Python và nạp gọn vào sổ chi tiêu/doanh thu Google Sheets bảo toàn công thức.',
+    tools: [
+      'run_python',
+      'get_sheet_structure',
+      'read_sheet_values',
+      'batch_update_values',
+      'upload_artifact_file',
+    ],
+    tags: ['hóa đơn', 'biên lai', 'receipt', 'ocr', 'kế toán', 'google sheets', 'thu chi'],
+    metadata: {
+      autoLoad: true,
+      triggers: [
+        'đọc các ảnh hóa đơn này rồi kiểm chéo tiền và ghi vào sổ Google Sheet',
+        'bóc tách hóa đơn VAT nhập vào bảng tính theo dõi chi phí',
+        'tổng hợp bill thanh toán từ ảnh chụp vào sổ thu chi',
+        'kiểm tra lệch tiền và thuế VAT trên hóa đơn rồi cập nhật sheet',
+      ],
+    },
+    instructions: `# Quy trình Receipt-to-Ledger (Hóa đơn ảnh -> Kiểm chéo Python -> Sổ Google Sheets)
+
+Khi người dùng gửi ảnh hóa đơn/biên lai và yêu cầu ghi sổ Google Sheets:
+
+1. BƯỚC 1 - KIỂM TRA CẤU TRÚC SỔ ĐÍCH:
+   - Gọi \\\`get_sheet_structure\\\` trên spreadsheet/tab đích để xác định chính xác \\\`headerRowIndex\\\`, \\\`writableColumns\\\`, \\\`protectedFormulaColumns\\\`, \\\`firstEmptyRowIndex\\\`, \\\`totalFooterRowIndex\\\` và thứ tự cột thật.
+   - Nếu cần kiểm tra trùng chứng từ đã ghi trước đó, gọi \\\`read_sheet_values\\\` đúng 1 lần lấy vùng mã hóa đơn/ngày hiện có.
+
+2. BƯỚC 2 - BÓC TÁCH OCR & KIỂM CHÉO BẰNG \\\`run_python\\\` (1 LẦN):
+   - Từ kết quả Vision OCR các ảnh đính kèm, trích xuất có cấu trúc từng hóa đơn: \\\`receipt_no\\\`, \\\`order_date\\\` (\\\`YYYY-MM-DD\\\`), \\\`vendor\\\`, \\\`category\\\`, \\\`subtotal\\\`, \\\`vat_amount\\\`, \\\`total_amount\\\`, \\\`payment_method\\\`, \\\`note\\\`.
+   - Gọi \\\`run_python\\\` đúng 1 lần để:
+     a) Kiểm chéo \\\`abs((subtotal + vat_amount) - total_amount) <= 1\\\` (làm tròn 1đ), phát hiện số âm/thiếu ngày/thiếu tổng tiền hoặc trùng \\\`(receipt_no, vendor, total_amount)\\\` với sổ hiện có.
+     b) Tách các hóa đơn đạt chuẩn vào \\\`/tmp/artifacts/{turnId}/transformed_matrix.json\\\` (chỉ gồm đúng các cột \\\`writableColumns\\\` theo thứ tự Sheet).
+     c) Nếu có hóa đơn mờ/lệch công thức/trùng, ghi ra \\\`/tmp/artifacts/{turnId}/error_rows.csv\\\` kèm cột \\\`error_reason\\\`, và in tóm tắt bảng kiểm chéo ra stdout.
+
+3. BƯỚC 3 - GHI SỔ ATOMIC (CHỜ HITL DUYỆT):
+   - Nếu có dòng hợp lệ, gọi \\\`batch_update_values\\\` 1 lần với \\\`payloadFilePath: "transformed_matrix.json"\\\`, \\\`turnId\\\`, \\\`writableColumns\\\`, \\\`startRow: firstEmptyRowIndex\\\`, và \\\`insertBeforeRow: totalFooterRowIndex\\\` + \\\`sheetId\\\` nếu có dòng tổng cộng.
+   - Hành động ghi sổ sẽ dừng chờ người dùng duyệt HITL — trình bày rõ tóm tắt từng hóa đơn và kết quả kiểm chéo tiền.
+
+4. BƯỚC 4 - FILE LỖI & TỔNG KẾT:
+   - Nếu có \\\`error_rows.csv\\\`, gọi \\\`upload_artifact_file\\\` lên Google Drive để lấy link cho người dùng kiểm tra lại.
+   - Báo cáo rõ: số hóa đơn hợp lệ đã nạp, tổng tiền theo hóa đơn, danh sách hóa đơn lệch/trùng (nếu có) và link Sheet/Drive.`,
+  },
+  {
+    slug: 'executive-assistant',
+    name: 'Trợ lý điều hành cá nhân (Mail, Calendar, Notion, Slack)',
+    description:
+      'Tổng hợp email quan trọng, lịch họp sắp tới, công việc/deadline trên Notion và tin nhắn Slack; soạn phản hồi hoặc đặt lịch và bắt buộc xin duyệt trước khi gửi ra ngoài.',
+    tools: [
+      'list_emails',
+      'read_email',
+      'send_email',
+      'list_calendar_events',
+      'create_calendar_event',
+      'search_notion',
+      'get_page_content',
+      'query_database',
+      'list_channels',
+      'search_messages',
+      'read_channel_messages',
+      'send_message',
+    ],
+    tags: ['trợ lý', 'gmail', 'calendar', 'notion', 'slack', 'tóm tắt ngày', 'deadline', 'lịch họp'],
+    metadata: {
+      autoLoad: true,
+      triggers: [
+        'tóm tắt công việc hôm nay từ email, lịch họp, notion và slack',
+        'kiểm tra mail mới và lịch trống để hẹn họp với khách hàng',
+        'xem deadline sắp tới trên notion rồi nhắn nhắc team trên slack',
+        'soạn email phản hồi và tạo lịch họp trên calendar giúp tôi',
+      ],
+    },
+    instructions: `# Playbook Trợ lý điều hành cá nhân (Executive Personal Assistant)
+
+1. BƯỚC 1 - THU THẬP DỮ LIỆU ĐỌC-TRƯỚC (Read-Only Across Connected Sources):
+   - Chỉ gọi tool của những provider đã kết nối trong danh sách khả dụng:
+     - Gmail: \\\`list_emails\\\` (lọc query rõ ràng, tránh đọc tràn lan) → \\\`read_email\\\` cho các thư quan trọng.
+     - Google Calendar: \\\`list_calendar_events\\\` trong đúng khung ngày/tuần người dùng hỏi để phát hiện trùng lịch hoặc slot trống.
+     - Notion: \\\`search_notion\\\` / \\\`query_database\\\` / \\\`get_page_content\\\` để lấy task, ghi chú cuộc họp và deadline.
+     - Slack: \\\`list_channels\\\` → \\\`read_channel_messages\\\` hoặc \\\`search_messages\\\` để nắm trao đổi mới.
+   - Nếu có provider chưa kết nối nhưng cần thiết, nêu rõ phần dữ liệu nào chưa đọc được do chưa kết nối, không tự bịa nội dung.
+
+2. BƯỚC 2 - ĐỐI CHIẾU & TỔNG HỢP:
+   - Đối chiếu 3 trục: **(a) Việc khẩn/deadline hôm nay**, **(b) Lịch họp & xung đột giờ**, **(c) Email/Slack cần phản hồi**.
+   - Nếu cần tính toán/thống kê phức tạp nhiều mốc thời gian, không tự nhẩm sai giờ/múi giờ (mặc định \\\`Asia/Ho_Chi_Minh\\\`).
+
+3. BƯỚC 3 - BẮT BUỘC HITL TRƯỚC MỌI TÁC ĐỘNG BÊN NGOÀI:
+   - Khi người dùng yêu cầu trả lời mail (\\\`send_email\\\`), đặt lịch (\\\`create_calendar_event\\\`), nhắn Slack (\\\`send_message\\\`) hoặc ghi Notion (\\\`create_page\\\` / \\\`append_page_content\\\`):
+     - Trình bày ngắn gọn bản nháp người nhận, tiêu đề/kênh, thời gian và nội dung trước khi gọi tool ghi (tool có \\\`destructiveHint: true\\\` sẽ tự tạm dừng chờ người dùng duyệt HITL).
+     - Nếu thiếu người nhận, kênh đích hoặc khung giờ họp cụ thể → hỏi rõ người dùng trước khi gọi tool ghi.`,
+  },
+  {
+    slug: 'partner-etl-preset-sample',
+    name: 'Preset ETL mẫu cho file đối tác (ERP dấu ; / Logistics TSV)',
+    description:
+      'Quy tắc chuẩn hóa mặc định cho các file ERP xuất dấu chấm phẩy có BOM và file vận đơn TSV giữ nguyên mã dài >= 15 chữ số.',
+    tools: [
+      'get_sheet_structure',
+      'run_python',
+      'batch_update_values',
+      'upload_artifact_file',
+    ],
+    tags: ['preset', 'erp', 'logistics', 'tsv', 'semicolon', 'mã vận đơn', 'số tài khoản'],
+    metadata: {
+      autoLoad: true,
+      triggers: [
+        'chuẩn hóa file đối tác erp dấu chấm phẩy có số tài khoản dài',
+        'xử lý file tsv vận đơn logistics 18 số đưa lên google sheet',
+      ],
+    },
+    instructions: `# Preset ETL theo mẫu đối tác (ERP / Logistics)
+
+Áp dụng cùng quy trình chuẩn \\\`template-preserving-etl\\\`, cộng thêm quy tắc riêng:
+1. Đọc CSV/TSV luôn dùng \\\`dtype=str, keep_default_na=False\\\` và \\\`encoding='utf-8-sig'\\\`; tự nhận diện \\\`sep=';'\\\` hoặc \\\`sep='\\\\t'\\\` (hoặc \\\`csv.Sniffer\\\`), bỏ qua các dòng banner đầu file và các dòng \\\`Subtotal\\\` / \\\`TỔNG CỘNG\\\`.
+2. Giữ nguyên dạng chuỗi (không ép \\\`int\\\`/\\\`float\\\`) cho các cột ID dài >= 15 chữ số hoặc có số \\\`0\\\` ở đầu (\\\`bank_account\\\`, \\\`tracking_number\\\`, \\\`citizen_id\\\`, \\\`phone\\\`) để không bị biến thành ký hiệu khoa học \\\`E+\\\`.
+3. Số tiền/phí có dấu phẩy thập phân kiểu châu Âu (\\\`125,50\\\` hoặc \\\`1.250.000,00\\\`) cần chuẩn hóa về số thực/số nguyên chuẩn trước khi ghi vào cột số của Google Sheets.`,
   },
 ];
 

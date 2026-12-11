@@ -30,6 +30,12 @@ import { DEFAULT_DEV_USER_ID } from './prisma-chat-session.manager';
 
 export const DEFAULT_DEV_CONVERSATION_ID = '00000000-0000-7000-8000-000000000002';
 
+const CHECKPOINT_KIND_TO_PRISMA: Readonly<Record<string, CheckpointKind>> = {
+  [ECheckpointKind.APPROVAL]: CheckpointKind.APPROVAL,
+  [ECheckpointKind.CLARIFICATION]: CheckpointKind.CLARIFICATION,
+  [ECheckpointKind.AUTH_REQUIRED]: CheckpointKind.AUTH_REQUIRED,
+};
+
 /**
  * PrismaCheckpointService
  * Quản lý vòng đời Human-in-the-loop Checkpoint (Pause/Resume/Claim/Reaper) trên PostgreSQL qua Prisma.
@@ -95,11 +101,9 @@ export class PrismaCheckpointService {
       await this.ensureParentRelations(userId, conversationId, workspaceId);
 
       const replyMessageId = dto.runId ?? dto.replyMessageId;
-
-      let checkpointKind: CheckpointKind = CheckpointKind.APPROVAL;
-      if (dto.kind === ECheckpointKind.CLARIFICATION) {
-        checkpointKind = CheckpointKind.CLARIFICATION;
-      }
+      const checkpointKind =
+        (dto.kind ? CHECKPOINT_KIND_TO_PRISMA[dto.kind] : undefined) ??
+        CheckpointKind.APPROVAL;
 
       const created = await this.prisma.checkpoint.create({
         data: {
@@ -136,7 +140,12 @@ export class PrismaCheckpointService {
         },
       });
 
-      if (replyMessageId && checkpointKind === CheckpointKind.APPROVAL && this.prisma.conversation?.findUnique) {
+      if (
+        replyMessageId &&
+        (checkpointKind === CheckpointKind.APPROVAL ||
+          checkpointKind === CheckpointKind.AUTH_REQUIRED) &&
+        this.prisma.conversation?.findUnique
+      ) {
         const conv = await this.prisma.conversation.findUnique({
           where: { id: conversationId },
           select: { approvalMessageIds: true },

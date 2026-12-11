@@ -1,5 +1,10 @@
 import { getCurrentRunTree } from 'langsmith/traceable';
-import { EMBEDDING_MODEL_PRICING, LLM_MODEL_REGISTRY } from '@agent/core/constants';
+import {
+  CACHED_INPUT_MULTIPLIER_BY_STRATEGY,
+  EMBEDDING_MODEL_PRICING,
+  LLM_MODEL_REGISTRY,
+  type LlmModelRegistryEntry,
+} from '@agent/core/constants';
 
 export interface TokenUsage {
   inputTokens: number;
@@ -20,14 +25,26 @@ export function estimateCostUsd(
   modelId: string,
   usage: TokenUsage,
 ): number | null {
-  let entry = LLM_MODEL_REGISTRY[modelId];
+  let entry: LlmModelRegistryEntry | undefined = LLM_MODEL_REGISTRY[modelId];
   if (!entry) {
     // Reverse lookup cho trường hợp dùng 9Router (modelId bị gắn thêm tiền tố openai/...)
     entry = Object.values(LLM_MODEL_REGISTRY).find(
       (e) => e.model === modelId,
-    ) as any;
+    );
   }
   if (!entry) return null;
+
+  const cachedInputTokens = Math.min(
+    Math.max(0, usage.cachedTokens ?? 0),
+    usage.inputTokens,
+  );
+  const nonCachedInputTokens = usage.inputTokens - cachedInputTokens;
+  const cachedMultiplier =
+    CACHED_INPUT_MULTIPLIER_BY_STRATEGY[entry.strategyId] ?? 0.25;
+  const cachedInputCost =
+    (cachedInputTokens / 1_000_000) *
+    entry.pricePerMillionInputTokens *
+    cachedMultiplier;
 
   const cacheWriteCost =
     ((usage.cacheCreationTokens ?? 0) / 1_000_000) *
@@ -39,7 +56,8 @@ export function estimateCostUsd(
     0.1;
 
   return (
-    (usage.inputTokens / 1_000_000) * entry.pricePerMillionInputTokens +
+    (nonCachedInputTokens / 1_000_000) * entry.pricePerMillionInputTokens +
+    cachedInputCost +
     (usage.outputTokens / 1_000_000) * entry.pricePerMillionOutputTokens +
     cacheWriteCost +
     cacheReadCost

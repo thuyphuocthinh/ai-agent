@@ -76,4 +76,22 @@ describe('FetchHttpClientService', () => {
     ).rejects.toThrow(ExternalHttpError);
     expect(mockFetch).toHaveBeenCalledTimes(1);
   });
+
+  it('downloads binary response via requestBuffer and retries on transient 503', async () => {
+    mockFetch
+      .mockResolvedValueOnce(
+        new Response('Busy', { status: 503, statusText: 'Service Unavailable' }),
+      )
+      .mockResolvedValueOnce(
+        new Response(Buffer.from('hello-binary'), { status: 200 }),
+      );
+
+    const buf = await service.requestBuffer({
+      url: 'https://api.example.test/files/doc.csv',
+      retryAttempts: 2,
+    });
+
+    expect(buf.toString('utf8')).toBe('hello-binary');
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+  });
 });

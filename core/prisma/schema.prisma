@@ -129,6 +129,7 @@ model ConversationMessage {
 enum CheckpointKind {
   APPROVAL
   CLARIFICATION
+  AUTH_REQUIRED
 }
 
 enum CheckpointStatus {

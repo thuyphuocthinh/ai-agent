@@ -750,4 +750,47 @@ describe('CheckpointPauseService', () => {
       });
     });
   });
+
+  describe('pauseForAuth', () => {
+    it('creates an auth_required_request message with fallback OAuth URL and persists AUTH_REQUIRED checkpoint', async () => {
+      const result = await service.pauseForAuth(
+        data,
+        'Đọc sheet doanh thu',
+        [],
+        [],
+        [],
+        {
+          provider: 'google_sheets',
+          toolName: 'get_sheet_structure',
+          args: { spreadsheetId: 'sheet-1' },
+          missingScopes: ['https://www.googleapis.com/auth/spreadsheets'],
+        },
+        [],
+      );
+
+      expect(mockMessageClient.createMessage).toHaveBeenCalledWith({
+        channelId: data.channelId,
+        senderId: data.botUserId,
+        content: expect.objectContaining({
+          type: 'auth_required_request',
+          provider: 'google_sheets',
+          authUrl: '/oauth/google_sheets/connect?userId=user-1',
+          missingScopes: ['https://www.googleapis.com/auth/spreadsheets'],
+          status: 'pending',
+        }),
+      });
+      expect(mockCheckpoint.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          replyMessageId: 'approval-msg-1',
+          kind: ECheckpointKind.AUTH_REQUIRED,
+          pendingTool: {
+            provider: 'google_sheets',
+            name: 'get_sheet_structure',
+            args: { spreadsheetId: 'sheet-1' },
+          },
+        }),
+      );
+      expect(result.content).toBe('');
+    });
+  });
 });

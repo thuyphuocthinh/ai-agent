@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { IProcessAiTriggerJobData } from '@agent/core/infrastructure/queue';
 import {
   ECheckpointKind,
@@ -46,6 +46,8 @@ import {
   ApprovalRequiredDelegateResult,
   buildAnswer,
 } from '../../contracts/engine/orchestration-answer.types';
+import type { PendingAuthRequest } from '../../contracts';
+import { McpAuthClientService } from '../../infrastructure/tools/mcp/mcp-auth-client.service';
 import { capToolResultSize } from '../../common/text/token-budget.util';
 import { formatActionSummary } from '../../common/action-summary';
 
@@ -58,6 +60,8 @@ export class CheckpointPauseService {
     private readonly checkpoint: CheckpointService,
     @Inject(TOOL_PROVIDER)
     private readonly mcpClient: IToolProvider,
+    @Optional()
+    private readonly mcpAuthClient?: McpAuthClientService,
   ) {}
 
   // Dừng turn khi gặp tool rủi ro: tạo message MỚI "approval_request" (không
@@ -278,6 +282,100 @@ export class CheckpointPauseService {
       '',
       toolCalls,
     );
+  }
+
+  async pauseForAuth(
+    data: IProcessAiTriggerJobData,
+    originalPrompt: string,
+    rounds: SupervisorRoundDto[],
+    toolCalls: ToolCallTraceDto[],
+    history: ChatHistoryTurnDto[],
+    authRequest: PendingAuthRequest,
+    remainingSteps: DelegationDto[],
+    engineMode?: string,
+  ): Promise<AnswerResult> {
+    const { userId, channelId } = data;
+    const botUserId = data.botUserId ?? 'agent-bot';
+    const pendingTool: PendingToolCall = {
+      provider: authRequest.provider,
+      name: authRequest.toolName,
+      args: authRequest.args,
+    };
+    const authUrl = await this.resolveAuthUrl(userId, authRequest);
+    const friendlySummary =
+      `Cần kết nối tài khoản **${authRequest.provider}** để tiếp tục chạy \`${authRequest.toolName}\`.\n` +
+      `👉 [Bấm vào đây để kết nối ${authRequest.provider}](${authUrl}), sau đó bấm Duyệt để chạy tiếp.`;
+
+    const authContent: Record<string, unknown> = {
+      type: EMessageContentType.AUTH_REQUIRED_REQUEST,
+      kind: ECheckpointKind.AUTH_REQUIRED,
+      provider: authRequest.provider,
+      authUrl,
+      ...(authRequest.missingScopes?.length
+        ? { missingScopes: authRequest.missingScopes }
+        : {}),
+      tool: pendingTool,
+      status: 'pending',
+      friendlySummary,
+      triggerUserId: userId,
+    };
+    const authMessage = await this.messageClient.createMessage({
+      channelId,
+      senderId: botUserId,
+      content: authContent,
+    });
+
+    await this.createCheckpointSafely(
+      data,
+      authMessage.id,
+      {
+        originalPrompt,
+        pendingTool,
+        pendingTask: `Xác thực OAuth2 cho ${authRequest.provider}`,
+        roundsSoFar: rounds,
+        toolCalls,
+        remainingSteps,
+        history,
+        kind: ECheckpointKind.AUTH_REQUIRED,
+        clarificationQuestion: authUrl,
+        engineMode,
+      },
+      '⚠️ Không thể tạo yêu cầu xác thực OAuth, vui lòng thử lại.',
+    );
+    await this.attachPendingToolCallTrace(
+      authMessage.id,
+      botUserId,
+      channelId,
+      authContent,
+      toolCalls,
+      pendingTool,
+    );
+
+    this.logger.log(
+      `pauseForAuth() provider=${authRequest.provider} tool=${authRequest.toolName} authMessageId=${authMessage.id}`,
+    );
+    return buildAnswer('', toolCalls);
+  }
+
+  private async resolveAuthUrl(
+    userId: string,
+    authRequest: PendingAuthRequest,
+  ): Promise<string> {
+    if (authRequest.authUrl) return authRequest.authUrl;
+    if (this.mcpAuthClient) {
+      try {
+        const res = await this.mcpAuthClient.initiateConnect({
+          ownerId: userId,
+          provider: authRequest.provider,
+        });
+        if (res.auth_url) return res.auth_url;
+      } catch (error: unknown) {
+        this.logger.warn(
+          `initiateConnect(${authRequest.provider}) thất bại, dùng fallback URL: ${(error as Error)?.message}`,
+        );
+      }
+    }
+    return `/oauth/${encodeURIComponent(authRequest.provider)}/connect?userId=${encodeURIComponent(userId)}`;
   }
 
   private buildClarificationQuestion(

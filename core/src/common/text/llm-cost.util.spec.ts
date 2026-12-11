@@ -51,6 +51,24 @@ describe('estimateCostUsd (Giai đoạn 4, Step 7)', () => {
     // input: 0.1 * 3 = 0.3; output: 0.01 * 15 = 0.15; cacheWrite: 0.2 * 3 * 1.25 = 0.75; cacheRead: 1 * 3 * 0.1 = 0.3
     expect(cost).toBeCloseTo(1.5, 5);
   });
+
+  it('applies strategy cache hit discount to cachedTokens for DeepSeek (0.1x) and Gemini (0.25x)', () => {
+    const deepseekCost = estimateCostUsd('deepseek-chat', {
+      inputTokens: 1_000_000,
+      outputTokens: 0,
+      cachedTokens: 800_000,
+    });
+    // deepseek: $0.14/1M -> uncached 0.2M * 0.14 = 0.028; cached 0.8M * 0.14 * 0.1 = 0.0112 -> 0.0392
+    expect(deepseekCost).toBeCloseTo(0.0392, 5);
+
+    const geminiCost = estimateCostUsd('gemini-2.5-flash', {
+      inputTokens: 1_000_000,
+      outputTokens: 0,
+      cachedTokens: 800_000,
+    });
+    // gemini-2.5-flash: $0.30/1M -> uncached 0.2M * 0.3 = 0.06; cached 0.8M * 0.3 * 0.25 = 0.06 -> 0.12
+    expect(geminiCost).toBeCloseTo(0.12, 5);
+  });
 });
 
 describe('attachLlmCostMetadata (Giai đoạn 4, Step 7)', () => {

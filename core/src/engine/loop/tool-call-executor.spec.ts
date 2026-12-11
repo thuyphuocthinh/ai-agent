@@ -11,6 +11,7 @@ import { ToolRepeatGuard } from './guards/tool-repeat-guard';
 import { InsertAccumulator } from './guards/insert-accumulator';
 import { ToolRiskGate } from './guards/tool-risk-gate';
 import { ApprovalRequiredError } from './errors/approval-required.error';
+import { AuthRequiredError } from './errors/auth-required.error';
 import { RunReactLoopRequestDto } from '../../contracts/dtos/react-loop.dto';
 import { McpToolDto } from '../../contracts/dtos/mcp.dto';
 
@@ -807,6 +808,47 @@ describe('ToolCallExecutor', () => {
       expect(res[0].content).toContain('[KẾT QUẢ TỪ CACHE — ĐÃ THÀNH CÔNG TRƯỚC ĐÓ]');
       expect(res[0].content).toContain('writableColumns');
       expect(mockMcpClient.callTool).not.toHaveBeenCalled();
+    });
+
+    it('throws AuthRequiredError when pauseOnAuthError=true and preflight guard reports needsOAuth', async () => {
+      const { executor } = createExecutor({
+        dto: {
+          ...baseDto,
+          provider: 'google_sheets',
+          pauseOnAuthError: true,
+        },
+        riskGate: {
+          checkPreflight: jest.fn().mockResolvedValue({
+            allowed: false,
+            needsOAuth: true,
+            userPrompt: 'Bạn chưa liên kết Google Sheets',
+          }),
+        },
+      });
+
+      await expect(
+        executor.run([{ name: 'get_sheet_structure', args: { spreadsheetId: 's1' } }]),
+      ).rejects.toThrow(AuthRequiredError);
+    });
+
+    it('throws AuthRequiredError when pauseOnAuthError=true and tool call returns 401 unauthorized', async () => {
+      mockMcpClient.callTool.mockRejectedValueOnce(
+        Object.assign(new Error('401 Unauthorized'), { statusCode: 401 }),
+      );
+      const { executor } = createExecutor({
+        dto: {
+          ...baseDto,
+          provider: 'google_sheets',
+          pauseOnAuthError: true,
+        },
+        riskGate: {
+          checkPreflight: jest.fn().mockResolvedValue({ allowed: true }),
+        },
+      });
+
+      await expect(
+        executor.run([{ name: 'get_sheet_structure', args: { spreadsheetId: 's1' } }]),
+      ).rejects.toThrow(AuthRequiredError);
     });
   });
 });

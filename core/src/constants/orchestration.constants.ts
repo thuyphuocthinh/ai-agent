@@ -82,7 +82,7 @@ export const ORCHESTRATION_CONSTANTS = {
   // Giá trị ước lượng, chưa hiệu chỉnh bằng dữ liệu thật (xem thêm
   // callWithReconnect() trong mcp-client.service.ts — lỗi TIMEOUT giờ không
   // retry nữa, vì query/data vốn chậm thì gọi lại y hệt cũng chậm y hệt).
-  MCP_CALL_TIMEOUT_MS: 30_000,
+  MCP_CALL_TIMEOUT_MS: 65_000,
   // Giai đoạn 3 (HITL), Step 8 — checkpoint pending quá 24h chưa được duyệt/từ
   // chối thì CheckpointCleanupService tự reject, tránh 1 checkpoint bị bỏ
   // quên treo "pending" vĩnh viễn.

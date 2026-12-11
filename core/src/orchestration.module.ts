@@ -51,6 +51,8 @@ import { ConversationCompactionService } from './engine/orchestrator/context/con
 import { CheckpointCleanupService } from './engine/hitl/checkpoint-cleanup.service';
 import { ResilienceModule } from './infrastructure/resilience/resilience.module';
 import { ToolsInfrastructureModule } from './infrastructure/tools/tools-infrastructure.module';
+import { HttpInfrastructureModule } from './infrastructure/http/http-infrastructure.module';
+import { TelegramBotApiClient } from './infrastructure/channels/telegram/telegram-bot-api.client';
 import { StorageModule } from './infrastructure/storage';
 import { ObservabilityModule } from './infrastructure/observability/observability.module';
 import { EmbeddingModule } from './infrastructure/embedding/embedding.module';
@@ -99,12 +101,18 @@ import {
   MetricsController,
   HealthController,
   StorageController,
+  RunsController,
   ChatService,
   IntegrationsService,
   ChatSessionManager,
   InMemoryChatSessionManager,
   TurnStreamFactory,
   UiStreamPresenter,
+  TelegramAttachmentService,
+  TelegramTurnStreamer,
+  TelegramBotService,
+  RunsService,
+  DailyBriefingCronService,
 } from './api';
 import { SecurityModule } from './security';
 
@@ -125,6 +133,7 @@ import { SecurityModule } from './security';
     ObservabilityModule,
     EmbeddingModule,
     ToolsInfrastructureModule,
+    HttpInfrastructureModule,
     StorageModule,
   ],
   controllers: [
@@ -135,6 +144,7 @@ import { SecurityModule } from './security';
     MetricsController,
     HealthController,
     StorageController,
+    RunsController,
   ],
   providers: [
     PrismaChatSessionManager,
@@ -151,6 +161,12 @@ import { SecurityModule } from './security';
     ChatService,
     IntegrationsService,
     UiStreamPresenter,
+    TelegramBotApiClient,
+    TelegramAttachmentService,
+    TelegramTurnStreamer,
+    TelegramBotService,
+    RunsService,
+    DailyBriefingCronService,
     AiOrchestrationProcessor,
     DynamicProviderProcessor,
     {

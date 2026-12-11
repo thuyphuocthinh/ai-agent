@@ -8,6 +8,7 @@ export enum EApprovalAction {
 export enum ECheckpointKind {
   APPROVAL = 'approval',
   CLARIFICATION = 'clarification',
+  AUTH_REQUIRED = 'auth_required',
 }
 
 export enum ECheckpointRiskLevel {
@@ -30,6 +31,7 @@ export enum EMessageRole {
 export enum EMessageContentType {
   APPROVAL_REQUEST = 'approval_request',
   CLARIFICATION_REQUEST = 'clarification_request',
+  AUTH_REQUIRED_REQUEST = 'auth_required_request',
 }
 
 // Loại event message phát ra từ message sink.

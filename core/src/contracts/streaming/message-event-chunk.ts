@@ -45,6 +45,21 @@ export function messageEventToChunk(
         },
       };
     }
+    if (content.type === EMessageContentType.AUTH_REQUIRED_REQUEST) {
+      return {
+        type: EVercelStreamChunkType.DATA_APPROVAL,
+        data: {
+          messageId: event.id,
+          kind: ECheckpointKind.AUTH_REQUIRED,
+          provider: content.provider,
+          authUrl: content.authUrl,
+          missingScopes: content.missingScopes,
+          tool: content.tool,
+          preview: content.friendlySummary,
+          friendlySummary: content.friendlySummary,
+        },
+      };
+    }
     return null;
   }
 

@@ -5,6 +5,7 @@ import { RunReactLoopRequestDto } from '../../contracts/dtos/react-loop.dto';
 import { McpToolDto } from '../../contracts/dtos/mcp.dto';
 import { LlmChatSession, LlmStrategy } from '../../contracts/engine/llm-strategy.interface';
 import { CircuitBreakerService } from '../../infrastructure/resilience/circuit-breaker.service';
+import { MetricsRegistryService } from '../../infrastructure/resilience/metrics-registry.service';
 import { MemoryManagerService } from '../../memory/memory-manager.service';
 import { ToolRepeatGuard } from './guards/tool-repeat-guard';
 import {
@@ -14,6 +15,13 @@ import {
   IdempotencyManager,
   ActionAuditService,
 } from '../../security';
+
+export interface EscalatedSessionHandle {
+  strategy: LlmStrategy;
+  model: string;
+  reactModelId: string;
+  session: LlmChatSession;
+}
 
 export interface ReactLoopRunOptions {
   dto: RunReactLoopRequestDto;
@@ -25,6 +33,7 @@ export interface ReactLoopRunOptions {
   signal: AbortSignal;
   repeatGuard?: ToolRepeatGuard;
   toolToProviderMap?: Map<string, string>;
+  escalateSession?: (nextModelId: string) => EscalatedSessionHandle | undefined;
 }
 
 export interface ReactLoopRunDeps {
@@ -33,6 +42,7 @@ export interface ReactLoopRunDeps {
   streamSink?: IStreamSink;
   agentStream?: IStreamSink;
   circuitBreaker: CircuitBreakerService;
+  metrics?: MetricsRegistryService;
   memoryManager: MemoryManagerService;
   logger: Logger;
   preflightGuard?: ProviderPreflightGuard;

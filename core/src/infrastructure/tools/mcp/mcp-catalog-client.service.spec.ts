@@ -16,6 +16,7 @@ describe('McpCatalogClientService', () => {
   beforeEach(() => {
     mockHttpClient = {
       requestJson: jest.fn(),
+      requestBuffer: jest.fn(),
     };
     service = new McpCatalogClientService(mockHttpClient);
     delete process.env.MCP_SERVER_BASE_URL;

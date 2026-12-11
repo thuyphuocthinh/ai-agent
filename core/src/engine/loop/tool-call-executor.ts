@@ -21,8 +21,10 @@ import {
 import { LlmToolCall, LlmToolResult } from '../../contracts/engine/llm-strategy.interface';
 
 import { ApprovalRequiredError } from './errors/approval-required.error';
+import { AuthRequiredError } from './errors/auth-required.error';
 import {
   ClarificationRequiredError,
+  EToolFailureCategory,
   IClarificationCandidate,
   IArtifactTmpManager,
 } from '../../contracts';
@@ -336,21 +338,17 @@ export class ToolCallExecutor {
     });
 
     // 1. Preflight check: kiểm tra quyền kết nối & OAuth Scopes
-    const preflightError = this.riskGate.checkPreflight
-      ? await this.riskGate.checkPreflight(name)
-      : null;
-    if (preflightError) {
-      this.logger.warn(
-        `tool_call ${displayName} bị từ chối bởi Preflight Guard: ${preflightError}`,
-      );
-      return this.rejectCall(
-        displayName,
-        argsPreview,
-        toolCallId,
-        friendlySummary,
-        preflightError,
-      );
-    }
+    const preflightBlock = await this.checkPreflightOrReject(
+      name,
+      provider,
+      rawName,
+      args,
+      displayName,
+      argsPreview,
+      toolCallId,
+      friendlySummary,
+    );
+    if (preflightBlock !== undefined) return preflightBlock;
 
     // 1b. Chặn vòng lặp compute hoặc hành động destructive đã được user duyệt & chạy xong ở turn trước
     const guardBlock = await this.runPreExecutionGuards(
@@ -394,6 +392,40 @@ export class ToolCallExecutor {
       argsPreview,
       toolCallId,
       friendlySummary,
+    );
+  }
+
+  private async checkPreflightOrReject(
+    name: string,
+    provider: string,
+    rawName: string,
+    args: Record<string, unknown>,
+    displayName: string,
+    argsPreview: string,
+    toolCallId: string,
+    friendlySummary?: string,
+  ): Promise<string | undefined> {
+    const preflightError = this.riskGate.checkPreflight
+      ? await this.riskGate.checkPreflight(name)
+      : null;
+    if (!preflightError) return undefined;
+
+    this.logger.warn(
+      `tool_call ${displayName} bị từ chối bởi Preflight Guard: ${preflightError}`,
+    );
+    if (this.dto.pauseOnAuthError) {
+      throw new AuthRequiredError(
+        { provider, toolName: rawName, args },
+        this.toolCalls,
+        preflightError,
+      );
+    }
+    return this.rejectCall(
+      displayName,
+      argsPreview,
+      toolCallId,
+      friendlySummary,
+      preflightError,
     );
   }
 
@@ -776,6 +808,8 @@ export class ToolCallExecutor {
       } catch (error) {
         return this.handleCallFailure(
           error,
+          name,
+          args,
           displayName,
           argsPreview,
           toolCallId,
@@ -808,6 +842,7 @@ export class ToolCallExecutor {
     const rawText = text;
     if (status === 'error') {
       this.logger.warn(`tool_result ${displayName} FAILED: ${resultPreview}`);
+      this.throwIfAuthRequired(name, displayName, text, args);
       text = this.formatToolFailureMessage(name, displayName, text, args);
     } else {
       this.logger.log(`tool_result ${displayName} ok: ${resultPreview}`);
@@ -943,10 +978,32 @@ export class ToolCallExecutor {
     });
   }
 
-  // Tool ném exception: huỷ/hỏi-lại thì ném tiếp; còn lại ghi tool_result ERROR (đã scrub PII)
+  private throwIfAuthRequired(
+    name: string,
+    displayName: string,
+    rawErrorText: string,
+    args: Record<string, unknown>,
+  ): void {
+    if (!this.dto.pauseOnAuthError) return;
+    const diagnostic = this.reflector.diagnose({
+      toolName: name,
+      displayName,
+      rawErrorMessage: rawErrorText,
+      args,
+      consecutiveFailures: 1,
+      maxRetries: 1,
+    });
+    if (diagnostic.category !== EToolFailureCategory.AUTH_OR_PERMISSION) return;
+    const { provider, rawName } = this.resolveToolCall(name);
+    throw new AuthRequiredError({ provider, toolName: rawName, args }, this.toolCalls);
+  }
+
+  // Tool ném exception: huỷ/hỏi-lại/auth thì ném tiếp; còn lại ghi tool_result ERROR (đã scrub PII)
   // và trả thông báo lỗi (đã cắt theo ngân sách) cho LLM.
   private async handleCallFailure(
     error: unknown,
+    name: string,
+    args: Record<string, unknown>,
     displayName: string,
     argsPreview: string,
     toolCallId: string,
@@ -959,6 +1016,7 @@ export class ToolCallExecutor {
     const errorMessage = PiiScrubberUtil.scrub(
       (error as Error).message,
     ) as string;
+    this.throwIfAuthRequired(name, displayName, errorMessage, args);
     this.logger.warn(
       `tool_result ${displayName} FAILED (exception): ${errorMessage}`,
     );

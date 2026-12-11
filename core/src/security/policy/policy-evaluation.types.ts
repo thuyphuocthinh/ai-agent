@@ -47,6 +47,7 @@ export interface PolicyEvaluationContext {
   args: Record<string, unknown>;
   userIntent?: string;
   targetResource?: TargetResourceRef;
+  hasAttachedFiles?: boolean;
   metadata?: Record<string, unknown>;
 }
 

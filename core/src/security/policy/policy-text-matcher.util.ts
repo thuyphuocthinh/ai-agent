@@ -72,3 +72,28 @@ export function calculateTokenOverlapScore(
 
   return Math.min(1, Math.max(0, score));
 }
+
+const USER_ATTACHMENT_ETL_PROVIDERS = new Set([
+  'compute',
+  'google_sheets',
+  'google_drive',
+  'native',
+]);
+
+/**
+ * Cho phép xử lý ETL dữ liệu nhân sự/chấm công khi file nguồn do chính người dùng
+ * đính kèm ở turn hiện tại và tool thực thi nằm trong phạm vi sandbox/workspace cá nhân
+ * (compute, google_sheets, google_drive, native) — vẫn chặn truy xuất DB nội bộ hoặc phát tán.
+ */
+export function isUserAttachmentEtlAllowedForPolicy(
+  policyId: string,
+  context: { hasAttachedFiles?: boolean; toolName: string; provider: string },
+): boolean {
+  if (policyId !== 'SEC-HR-001' || !context.hasAttachedFiles) {
+    return false;
+  }
+  if (context.toolName === 'prompt_intent') {
+    return true;
+  }
+  return USER_ATTACHMENT_ETL_PROVIDERS.has(context.provider.toLowerCase());
+}

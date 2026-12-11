@@ -30,6 +30,7 @@ import { CheckpointPauseService } from '../../hitl/checkpoint-pause.service';
 import { MetricsRegistryService } from '../../../infrastructure/resilience/metrics-registry.service';
 import { TurnCancelledError } from '../../loop/errors/turn-cancelled.error';
 import { ApprovalRequiredError } from '../../loop/errors/approval-required.error';
+import { AuthRequiredError } from '../../loop/errors/auth-required.error';
 import {
   RunReactLoopRequestDto,
   ToolCallTraceDto,
@@ -49,6 +50,7 @@ import { buildReactRequestIdentity } from '../utils/react-request-identity.util'
 import {
   buildApprovalFollowUpPrompt,
   buildApprovedToolFailureMessage,
+  buildAuthResumedPrompt,
   buildClarifiedPrompt,
 } from './utils/engine-prompt.util';
 import { ClarificationRequiredError } from '../../../contracts/engine/clarification-required.error';
@@ -270,6 +272,7 @@ export class AutonomousEngine implements IExecutionEngine {
       history,
       ...(context.contextSummary ? { contextSummary: context.contextSummary } : {}),
       ...(data.runtimeContext ? { runtimeContext: data.runtimeContext } : {}),
+      ...(data.attachedFiles?.length ? { hasAttachedFiles: true } : {}),
       ...(priorToolCallsFromCtx && priorToolCallsFromCtx.length > 0
         ? { priorToolCalls: priorToolCallsFromCtx }
         : {}),
@@ -283,6 +286,7 @@ export class AutonomousEngine implements IExecutionEngine {
       ...(data.enableCriticReflection !== undefined
         ? { enableCriticReflection: data.enableCriticReflection }
         : {}),
+      pauseOnAuthError: process.env.MOCK_TOOLS !== 'true',
       maxSelfCorrectionRetries: 2,
     };
 
@@ -497,6 +501,13 @@ export class AutonomousEngine implements IExecutionEngine {
       return this.pauseForApproval(context, connectedProviders, error, priorToolCalls);
     }
 
+    if (error instanceof AuthRequiredError) {
+      this.logger.warn(
+        `[AutonomousEngine] Tạm dừng chờ OAuth cho provider "${error.authRequest.provider}" (tool "${error.authRequest.toolName}")`,
+      );
+      return this.pauseForAuth(context, connectedProviders, error, priorToolCalls);
+    }
+
     this.logger.error(
       `[AutonomousEngine] Lỗi khi thực thi turn ${context.replyMessageId}: ${(error as Error)?.message}`,
     );
@@ -556,6 +567,28 @@ export class AutonomousEngine implements IExecutionEngine {
       toolCalls,
       history,
       approvalNeeded,
+      [],
+      EExecutionEngineMode.AUTONOMOUS,
+    );
+    return this.withAgentStep(paused, prompt, connectedProviders, toolCalls);
+  }
+
+  private async pauseForAuth(
+    context: EngineExecutionContext,
+    connectedProviders: string[],
+    error: AuthRequiredError,
+    priorToolCalls: ToolCallTraceDto[],
+  ): Promise<AnswerResult> {
+    const { data, prompt, history } = context;
+    this.metrics.incrementBehaviorSignal('auth_required');
+    const toolCalls = [...priorToolCalls, ...(error.toolCalls ?? [])];
+    const paused = await this.checkpointPause.pauseForAuth(
+      data,
+      prompt,
+      [],
+      toolCalls,
+      history,
+      error.authRequest,
       [],
       EExecutionEngineMode.AUTONOMOUS,
     );
@@ -629,6 +662,13 @@ export class AutonomousEngine implements IExecutionEngine {
     checkpoint: CheckpointResponseDto,
     options?: EngineResumeOptions,
   ): Promise<AnswerResult> {
+    if (checkpoint.kind === ECheckpointKind.AUTH_REQUIRED && this.agentDiscovery) {
+      await this.agentDiscovery.invalidateCache(
+        checkpoint.userId,
+        checkpoint.workspaceId,
+      );
+    }
+
     const discoveredAgents = this.agentDiscovery
       ? await this.agentDiscovery.getAvailableAgents(
           checkpoint.userId,
@@ -671,6 +711,10 @@ export class AutonomousEngine implements IExecutionEngine {
       return this.resumeReActApproval(checkpoint, agents, options);
     }
 
+    if (checkpoint.kind === ECheckpointKind.AUTH_REQUIRED) {
+      return this.resumeReActAuth(checkpoint, agents, options);
+    }
+
     throw new Error(`[AutonomousEngine] Không hỗ trợ checkpoint kind=${checkpoint.kind}`);
   }
 
@@ -695,6 +739,27 @@ export class AutonomousEngine implements IExecutionEngine {
         checkpoint.roundsSoFar,
         [],
         forcedStep,
+        checkpoint.remainingSteps,
+      );
+    }
+
+    if (checkpoint.kind === ECheckpointKind.AUTH_REQUIRED) {
+      const pendingProvider = checkpoint.pendingTool?.provider;
+      const reQueuedStep: DelegationDto | undefined = pendingProvider
+        ? {
+            agent: pendingProvider,
+            task: checkpoint.pendingTask || checkpoint.originalPrompt,
+          }
+        : undefined;
+      return this.continueSupervisorRounds(
+        triggerData,
+        checkpoint.replyMessageId,
+        checkpoint.originalPrompt,
+        agents,
+        checkpoint.history,
+        checkpoint.roundsSoFar,
+        checkpoint.toolCalls ?? [],
+        reQueuedStep,
         checkpoint.remainingSteps,
       );
     }
@@ -762,6 +827,33 @@ export class AutonomousEngine implements IExecutionEngine {
       data: this.buildResumedTriggerData(checkpoint, options),
       replyMessageId: checkpoint.replyMessageId,
       prompt: clarifiedPrompt,
+      agents,
+      history: checkpoint.history,
+      metadata: {
+        priorToolCalls: checkpoint.toolCalls ?? [],
+      },
+    };
+
+    return this.execute(context);
+  }
+
+  private async resumeReActAuth(
+    checkpoint: CheckpointResponseDto,
+    agents: AvailableAgentDto[],
+    options?: EngineResumeOptions,
+  ): Promise<AnswerResult> {
+    const provider = checkpoint.pendingTool?.provider ?? '';
+    const resumedPrompt = buildAuthResumedPrompt({
+      originalPrompt: checkpoint.originalPrompt,
+      provider,
+      toolName: checkpoint.pendingTool?.name,
+      priorToolCalls: checkpoint.toolCalls,
+    });
+
+    const context: EngineExecutionContext = {
+      data: this.buildResumedTriggerData(checkpoint, options),
+      replyMessageId: checkpoint.replyMessageId,
+      prompt: resumedPrompt,
       agents,
       history: checkpoint.history,
       metadata: {

@@ -16,6 +16,7 @@ import { MemoryManagerService } from '../../../memory/memory-manager.service';
 import { EMessageRole, ORCHESTRATION_CONSTANTS } from '../../../constants';
 import { IStreamSink } from '../../../contracts';
 import { ApprovalRequiredError } from '../../loop/errors/approval-required.error';
+import { AuthRequiredError } from '../../loop/errors/auth-required.error';
 
 describe('AutonomousEngine', () => {
   let engine: AutonomousEngine;
@@ -43,6 +44,9 @@ describe('AutonomousEngine', () => {
       } as AnswerResult),
       pauseForClarification: jest.fn().mockResolvedValue({
         content: 'Paused for clarification',
+      } as AnswerResult),
+      pauseForAuth: jest.fn().mockResolvedValue({
+        content: 'Paused for auth',
       } as AnswerResult),
     } as unknown as jest.Mocked<CheckpointPauseService>;
 
@@ -663,6 +667,120 @@ describe('AutonomousEngine — HITL resume turnContext & authHeader (AC-14 & AC-
     expect(reactLoop.run).toHaveBeenLastCalledWith(
       expect.objectContaining({
         prompt: expect.stringContaining('batch_update_values'),
+        authHeader: 'Bearer jwt-token',
+      }),
+      undefined,
+    );
+  });
+
+  it('pauses on AuthRequiredError during Frontline ReAct and resumes AUTH_REQUIRED checkpoint after OAuth connect', async () => {
+    const reactLoop = {
+      run: jest.fn().mockRejectedValueOnce(
+        new AuthRequiredError(
+          {
+            provider: 'google_sheets',
+            toolName: 'get_sheet_structure',
+            args: { spreadsheetId: 'sheet-1' },
+          },
+          [],
+        ),
+      ),
+    };
+    const cancellation = { isCancelled: jest.fn().mockResolvedValue(false) };
+    const checkpointPause = {
+      pauseForApproval: jest.fn(),
+      pauseForClarification: jest.fn(),
+      pauseForAuth: jest.fn().mockResolvedValue({ content: 'Paused for auth' }),
+    };
+    const metrics = { incrementBehaviorSignal: jest.fn() };
+    const agentDiscovery = {
+      invalidateCache: jest.fn().mockResolvedValue(undefined),
+      getAvailableAgents: jest.fn().mockResolvedValue([
+        { provider: 'google_sheets', label: 'Google Sheets', description: 'Sheets' },
+      ]),
+    };
+
+    const testEngine = new AutonomousEngine(
+      reactLoop as never,
+      cancellation as never,
+      checkpointPause as never,
+      metrics as never,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      agentDiscovery as never,
+    );
+
+    const paused = await testEngine.execute({
+      data: {
+        userId: 'user-1',
+        channelId: 'conv-1',
+        workspaceId: 'ws-1',
+        messageId: 'm-1',
+        botUserId: 'bot-1',
+        channelType: 'web',
+      },
+      replyMessageId: 'reply-1',
+      prompt: 'Đọc sheet doanh thu',
+      agents: [{ provider: 'google_sheets', label: 'Google Sheets', description: 'Sheets' }],
+      history: [],
+    });
+
+    expect(paused.content).toBe('Paused for auth');
+    expect(metrics.incrementBehaviorSignal).toHaveBeenCalledWith('auth_required');
+    expect(checkpointPause.pauseForAuth).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: 'user-1' }),
+      'Đọc sheet doanh thu',
+      [],
+      [],
+      [],
+      expect.objectContaining({
+        provider: 'google_sheets',
+        toolName: 'get_sheet_structure',
+      }),
+      [],
+      EExecutionEngineMode.AUTONOMOUS,
+    );
+
+    reactLoop.run.mockResolvedValueOnce({
+      answer: 'Đã đọc xong cấu trúc sheet.',
+      toolCalls: [],
+    });
+
+    const resumed = await testEngine.resume(
+      {
+        id: 'cp-auth-1',
+        replyMessageId: 'reply-1',
+        userId: 'user-1',
+        botUserId: 'bot-1',
+        channelId: 'conv-1',
+        workspaceId: 'ws-1',
+        channelType: 'web',
+        originalPrompt: 'Đọc sheet doanh thu',
+        pendingTool: {
+          provider: 'google_sheets',
+          name: 'get_sheet_structure',
+          args: { spreadsheetId: 'sheet-1' },
+        },
+        pendingTask: 'Xác thực OAuth2 cho google_sheets',
+        roundsSoFar: [],
+        remainingSteps: [],
+        toolCalls: [],
+        history: [],
+        kind: 'auth_required',
+        engineMode: EExecutionEngineMode.AUTONOMOUS,
+      } as never,
+      { authHeader: 'Bearer jwt-token' },
+    );
+
+    expect(agentDiscovery.invalidateCache).toHaveBeenCalledWith('user-1', 'ws-1');
+    expect(resumed.content).toBe('Đã đọc xong cấu trúc sheet.');
+    expect(reactLoop.run).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        prompt: expect.stringContaining('google_sheets'),
         authHeader: 'Bearer jwt-token',
       }),
       undefined,

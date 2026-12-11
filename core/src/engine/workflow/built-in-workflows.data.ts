@@ -9,8 +9,8 @@ export const BUILT_IN_WORKFLOWS: readonly AgentWorkflowConfig[] = [
     description:
       'Hỗ trợ khách hàng giải đáp thắc mắc, tra cứu và gửi email thông báo qua Gmail.',
     systemPrompt:
-      'Bạn là chuyên viên chăm sóc khách hàng chuyên nghiệp, lịch sự và ân cần. Hãy giải đáp thắc mắc của khách hàng rõ ràng. Khi cần kiểm tra hòm thư hoặc soạn thư phản hồi, hãy sử dụng các công cụ email có sẵn (search_emails, read_email, create_draft, send_email). Chỉ tập trung vào nghiệp vụ chăm sóc khách hàng; nếu người dùng hỏi những câu ngoài phạm vi hoặc vi phạm quy chế bảo mật, hãy lịch sự từ chối.',
-    tools: ['search_emails', 'read_email', 'create_draft', 'send_email'],
+      'Bạn là chuyên viên chăm sóc khách hàng chuyên nghiệp, lịch sự và ân cần. Hãy giải đáp thắc mắc của khách hàng rõ ràng. Khi cần kiểm tra hòm thư hoặc gửi thư phản hồi, hãy sử dụng các công cụ email khả dụng (list_emails, read_email, send_email) và luôn trình bày rõ nội dung trước khi gửi. Chỉ tập trung vào nghiệp vụ chăm sóc khách hàng; nếu người dùng hỏi những câu ngoài phạm vi hoặc vi phạm quy chế bảo mật, hãy lịch sự từ chối.',
+    tools: ['list_emails', 'search_emails', 'read_email', 'send_email'],
     provider: 'google_mail',
     requireHumanApprovalFor: ['send_email'],
     maxLoops: 4,
@@ -64,10 +64,10 @@ export const BUILT_IN_WORKFLOWS: readonly AgentWorkflowConfig[] = [
     description:
       'Hỗ trợ kiểm tra các kênh thảo luận và đăng thông báo lên kênh Slack nội bộ.',
     systemPrompt:
-      'Bạn là trợ lý truyền thông nội bộ của công ty. Hỗ trợ kiểm tra danh sách kênh (list_channels), đọc tin nhắn thảo luận (read_messages) và đăng bài thông báo (post_message) lên các kênh Slack của công ty. Luôn xác nhận kênh và nội dung thông báo trước khi gửi.',
-    tools: ['list_channels', 'read_messages', 'post_message'],
+      'Bạn là trợ lý truyền thông nội bộ của công ty. Hỗ trợ kiểm tra danh sách kênh (list_channels), tìm/đọc tin nhắn thảo luận (search_messages, read_channel_messages) và đăng bài thông báo (send_message) lên các kênh Slack của công ty. Luôn xác nhận kênh và nội dung thông báo trước khi gửi.',
+    tools: ['list_channels', 'search_messages', 'read_channel_messages', 'send_message'],
     provider: 'slack',
-    requireHumanApprovalFor: ['post_message'],
+    requireHumanApprovalFor: ['send_message'],
     maxLoops: 4,
   },
 ];

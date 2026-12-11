@@ -28,6 +28,29 @@ export class FetchHttpClientService implements IExternalHttpClient {
   async requestJson<TResponse>(
     options: ExternalHttpRequestOptions,
   ): Promise<TResponse> {
+    const rawText = await this.executeWithRetry(options, (res) => res.text());
+    return parseJsonResponseOrThrow<TResponse>(
+      rawText,
+      options.method ?? 'GET',
+      buildUrlWithQuery(options.url, options.query),
+      200,
+    );
+  }
+
+  async requestBuffer(options: ExternalHttpRequestOptions): Promise<Buffer> {
+    return this.executeWithRetry(
+      {
+        ...options,
+        headers: { Accept: '*/*', ...options.headers },
+      },
+      async (res) => Buffer.from(await res.arrayBuffer()),
+    );
+  }
+
+  private async executeWithRetry<T>(
+    options: ExternalHttpRequestOptions,
+    readBody: (res: Response) => Promise<T>,
+  ): Promise<T> {
     const method = options.method ?? 'GET';
     const targetUrl = buildUrlWithQuery(options.url, options.query);
     const maxAttempts =
@@ -36,7 +59,7 @@ export class FetchHttpClientService implements IExternalHttpClient {
     let lastError: unknown;
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
-        return await this.executeAttempt<TResponse>(targetUrl, method, options);
+        return await this.executeAttempt(targetUrl, method, options, readBody);
       } catch (error: unknown) {
         lastError = error;
         if (attempt >= maxAttempts || !isRetryableExternalHttpError(error)) {
@@ -52,11 +75,12 @@ export class FetchHttpClientService implements IExternalHttpClient {
     throw lastError;
   }
 
-  private async executeAttempt<TResponse>(
+  private async executeAttempt<T>(
     targetUrl: string,
     method: string,
     options: ExternalHttpRequestOptions,
-  ): Promise<TResponse> {
+    readBody: (res: Response) => Promise<T>,
+  ): Promise<T> {
     const headers = buildRequestHeaders(
       options.headers,
       options.body !== undefined,
@@ -82,8 +106,8 @@ export class FetchHttpClientService implements IExternalHttpClient {
       );
     }
 
-    const rawText = await response.text();
     if (!response.ok) {
+      const rawText = await response.text().catch(() => '');
       throw new ExternalHttpError(
         `HTTP ${method} ${sanitizeUrlForLog(targetUrl)} trả về ${response.status} ${response.statusText}`,
         targetUrl,
@@ -92,11 +116,6 @@ export class FetchHttpClientService implements IExternalHttpClient {
       );
     }
 
-    return parseJsonResponseOrThrow<TResponse>(
-      rawText,
-      method,
-      targetUrl,
-      response.status,
-    );
+    return readBody(response);
   }
 }

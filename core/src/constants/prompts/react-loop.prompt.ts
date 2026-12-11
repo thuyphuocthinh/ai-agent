@@ -43,3 +43,9 @@ export const TOOL_ERROR_FAIL_FAST_PREFIX = '[DỪNG THỬ LẠI - FAIL-FAST]:';
 export const DIRECT_TO_DISK_OFFLOAD_NOTE =
   'Dữ liệu lớn (> 50KB) đã được lưu ra file tạm an toàn để tiết kiệm Token. Dùng Python Compute Sandbox đọc file này để xử lý.';
 
+// --- Model Cascade Handover ---
+export const CASCADE_HANDOVER_HEADER =
+  '[BỐI CẢNH CHUYỂN GIAO TỪ BƯỚC TRƯỚC — TRÁNH LẶP LẠI LỖI]:';
+export const CASCADE_HANDOVER_FOOTER =
+  'Hãy dùng lại các kết quả đã THÀNH CÔNG ở trên (không gọi lại nếu không cần) và khắc phục lỗi để hoàn tất yêu cầu.';
+

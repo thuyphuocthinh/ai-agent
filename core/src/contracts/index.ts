@@ -1,6 +1,8 @@
 export * from './tools/tool-provider.interface';
 export * from './tools/mcp-catalog.interface';
 export * from './http/external-http-client.interface';
+export * from './channels/telegram.interface';
+export * from './runs/headless-run.interface';
 export * from './streaming/message-sink.interface';
 export * from './memory/conversation-memory-recorder.interface';
 export * from './skill/skill-catalog-reader.interface';
@@ -15,6 +17,7 @@ export * from './engine/execution-engine.interface';
 export * from './engine/decision-classifier.interface';
 export * from './engine/clarification.types';
 export * from './engine/clarification-required.error';
+export * from './engine/auth-required.types';
 export * from './tools/tool-compression.types';
 export * from './engine/sub-agent-spawner.interface';
 export * from './engine/pipeline-chaining.interface';

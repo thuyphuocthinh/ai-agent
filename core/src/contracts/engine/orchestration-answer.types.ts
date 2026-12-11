@@ -2,6 +2,7 @@ import { ToolCallTraceDto } from '../dtos/react-loop.dto';
 import { PersonaDto, SupervisorRoundDto } from '../dtos/supervisor.dto';
 import { ExecutedStepDto, TurnRoutingDto } from '../dtos/message-client.dto';
 import { PendingToolCall } from '../dtos/checkpoint.dto';
+import type { PendingAuthRequest } from './auth-required.types';
 
 // Object content (approval_request) đi qua createMessage() riêng, không qua đây.
 export interface AnswerResult {
@@ -22,6 +23,12 @@ export interface DelegateRoundResult {
 // Promise.all() không mất kết quả của delegation anh em chạy song song.
 export interface ApprovalRequiredDelegateResult {
   approvalRequired: PendingToolCall;
+  task: string;
+  toolCalls: ToolCallTraceDto[];
+}
+
+export interface AuthRequiredDelegateResult {
+  authRequired: PendingAuthRequest;
   task: string;
   toolCalls: ToolCallTraceDto[];
 }

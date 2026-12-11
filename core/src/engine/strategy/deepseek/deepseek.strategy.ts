@@ -74,6 +74,10 @@ export class DeepSeekStrategy implements LlmStrategy {
     });
   }
 
+  isConfigured(): boolean {
+    return Boolean(this.client);
+  }
+
   private apiModel(model: string): string {
     const isDirect = this.baseURL.includes('api.deepseek.com');
     return isDirect ? model.replace(/^deepseek\//, '') : model;
@@ -95,7 +99,7 @@ export class DeepSeekStrategy implements LlmStrategy {
         prompt: string;
         schema: Record<string, unknown>;
       }) => {
-        let completion = (await this.client!.chat.completions.create(
+        let rawResult: unknown = await this.client!.chat.completions.create(
           {
             model: params.model,
             messages: [
@@ -109,26 +113,30 @@ export class DeepSeekStrategy implements LlmStrategy {
             temperature: 0,
           },
           { signal: opts.signal },
-        )) as any;
+        );
 
-        if (typeof completion === 'string' || completion instanceof String) {
+        if (typeof rawResult === 'string' || rawResult instanceof String) {
           try {
-            let cleanRaw = stripNineRouterArtifacts(completion.toString());
+            let cleanRaw = stripNineRouterArtifacts(rawResult.toString());
             const firstBrace = cleanRaw.indexOf('{');
             const lastBrace = cleanRaw.lastIndexOf('}');
             if (firstBrace !== -1 && lastBrace !== -1) {
               cleanRaw = cleanRaw.substring(firstBrace, lastBrace + 1);
             }
-            completion = JSON.parse(cleanRaw);
+            rawResult = JSON.parse(cleanRaw) as unknown;
           } catch (e) {
             this.logger.error('DeepSeek Error: Failed to parse completion', e);
           }
         }
 
+        const completion = rawResult as OpenAI.Chat.Completions.ChatCompletion;
         if (completion.usage) {
+          const usageWithCache = completion.usage as OpenAI.Completions.CompletionUsage & {
+            prompt_cache_hit_tokens?: number;
+          };
           const cachedTokens =
-            completion.usage.prompt_tokens_details?.cached_tokens ??
-            completion.usage.prompt_cache_hit_tokens ??
+            usageWithCache.prompt_tokens_details?.cached_tokens ??
+            usageWithCache.prompt_cache_hit_tokens ??
             0;
           this.logger.log(
             `generateStructured() usage model=${params.model} input=${completion.usage.prompt_tokens} cached=${cachedTokens} output=${completion.usage.completion_tokens}`,

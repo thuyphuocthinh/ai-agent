@@ -120,10 +120,15 @@ export class ApprovalRequestService {
   ): void {
     const candidateId =
       dto.selectedCandidateId ?? dto.selectedProvider;
-    const kindMatchesAction =
-      dto.action === EApprovalAction.CLARIFY
-        ? checkpoint.kind === ECheckpointKind.CLARIFICATION && Boolean(candidateId)
-        : checkpoint.kind === ECheckpointKind.APPROVAL;
+    const isClarifyMatch =
+      dto.action === EApprovalAction.CLARIFY &&
+      checkpoint.kind === ECheckpointKind.CLARIFICATION &&
+      Boolean(candidateId);
+    const isStandardApprovalMatch =
+      dto.action !== EApprovalAction.CLARIFY &&
+      (checkpoint.kind === ECheckpointKind.APPROVAL ||
+        checkpoint.kind === ECheckpointKind.AUTH_REQUIRED);
+    const kindMatchesAction = isClarifyMatch || isStandardApprovalMatch;
     if (!kindMatchesAction) {
       throw new RpcException(ORCHESTRATION_ERROR.CHECKPOINT_ACTION_MISMATCH);
     }

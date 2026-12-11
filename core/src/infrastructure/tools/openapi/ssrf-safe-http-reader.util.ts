@@ -1,26 +1,9 @@
 import axios, { AddressFamily, LookupAddress } from 'axios';
 import * as dns from 'node:dns';
-import * as ipaddr from 'ipaddr.js';
-
-const UNSAFE_RANGES = [
-  'private',
-  'loopback',
-  'linkLocal',
-  'uniqueLocal',
-  'unspecified',
-];
-
-function assertIpIsSafe(ip: string, hostname: string): void {
-  if (UNSAFE_RANGES.includes(ipaddr.parse(ip).range())) {
-    throw new Error(
-      `SSRF blocked: refusing to connect to private address ${ip} (host ${hostname})`,
-    );
-  }
-}
-
-function assertHostnameIsSafe(hostname: string): void {
-  if (ipaddr.isValid(hostname)) assertIpIsSafe(hostname, hostname);
-}
+import {
+  assertHostnameNotLiteralPrivateIp,
+  assertPublicIpAddress,
+} from '../../../common/network/safe-external-url.util';
 
 function toAxiosLookupAddress(
   address: string | dns.LookupAddress[],
@@ -49,7 +32,7 @@ function safeLookup(
       const addresses = Array.isArray(address)
         ? address.map((a) => a.address)
         : [address];
-      addresses.forEach((addr) => assertIpIsSafe(addr, hostname));
+      addresses.forEach((addr) => assertPublicIpAddress(addr, hostname));
       callback(null, resolved, family as AddressFamily);
     } catch (blockErr: unknown) {
       callback(blockErr instanceof Error ? blockErr : new Error(String(blockErr)), resolved, family as AddressFamily);
@@ -62,7 +45,7 @@ function safeLookup(
  * Validate IP ở cả initial request lẫn từng redirect hop, chặn dải IP nội bộ và metadata.
  */
 export async function readUrlSafely(url: string): Promise<Buffer> {
-  assertHostnameIsSafe(new URL(url).hostname);
+  assertHostnameNotLiteralPrivateIp(new URL(url).hostname);
 
   const response = await axios.get<ArrayBuffer>(url, {
     responseType: 'arraybuffer',
@@ -71,7 +54,7 @@ export async function readUrlSafely(url: string): Promise<Buffer> {
     maxContentLength: 10 * 1024 * 1024,
     lookup: safeLookup,
     beforeRedirect: (redirectOptions) =>
-      assertHostnameIsSafe(redirectOptions.hostname),
+      assertHostnameNotLiteralPrivateIp(redirectOptions.hostname),
   });
   return Buffer.from(response.data);
 }

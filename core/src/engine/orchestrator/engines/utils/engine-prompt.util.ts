@@ -69,6 +69,25 @@ export function buildClarifiedPrompt(
   return `${originalPrompt}\n\n[Khách hàng được chọn: ${candidateLabel} (Mã: ${candidateId})]`;
 }
 
+function buildPriorCompletedStepsSection(
+  priorToolCalls?: readonly ToolCallTraceDto[],
+): string[] {
+  const completedPriorLines = (priorToolCalls ?? [])
+    .filter((tc) => tc.status === EStepExecutionStatus.SUCCESS)
+    .map((tc) => {
+      const preview = formatPriorStepPreview(tc.resultPreview);
+      return `  • ${tc.tool} (ĐÃ XONG)${preview ? `: ${preview}` : ''}`;
+    });
+
+  if (completedPriorLines.length === 0) return [];
+  return [
+    '',
+    '[CÁC BƯỚC ĐÃ HOÀN TẤT TRƯỚC KHI TẠM DỪNG]:',
+    ...completedPriorLines,
+    '  (Không cần chạy lại các bước đã hoàn tất trên; nếu bước còn lại vẫn thiếu công cụ/tích hợp thì báo rõ cho người dùng.)',
+  ];
+}
+
 // Prompt của lượt chạy tiếp sau khi một hành động rủi ro đã được duyệt và thực thi thành công:
 // báo tiến độ, cấm gọi lại hành động đó và dặn làm nốt các bước còn lại.
 export function buildApprovalFollowUpPrompt(input: {
@@ -79,22 +98,7 @@ export function buildApprovalFollowUpPrompt(input: {
   priorToolCalls?: readonly ToolCallTraceDto[];
 }): string {
   const { originalPrompt, provider, toolName, resultText, priorToolCalls } = input;
-  const completedPriorLines = (priorToolCalls ?? [])
-    .filter((tc) => tc.status === EStepExecutionStatus.SUCCESS)
-    .map((tc) => {
-      const preview = formatPriorStepPreview(tc.resultPreview);
-      return `  • ${tc.tool} (ĐÃ XONG)${preview ? `: ${preview}` : ''}`;
-    });
-
-  const priorSection =
-    completedPriorLines.length > 0
-      ? [
-          '',
-          '[CÁC BƯỚC ĐÃ HOÀN TẤT TRƯỚC KHI DUYỆT]:',
-          ...completedPriorLines,
-          '  (Nếu bước còn lại thiếu công cụ/tích hợp trong danh sách hiện có, hãy báo rõ cho người dùng biết thay vì chạy lại các bước cũ.)',
-        ]
-      : [];
+  const priorSection = buildPriorCompletedStepsSection(priorToolCalls);
 
   return [
     '[BỐI CẢNH TIẾN ĐỘ THỰC THI]:',
@@ -107,6 +111,29 @@ export function buildApprovalFollowUpPrompt(input: {
     `1. TUYỆT ĐỐI KHÔNG gọi lại hành động "${toolName}" hoặc các bước đã hoàn tất trước đó (dữ liệu đã được ghi nhận trên hệ thống).`,
     '2. Nếu trong yêu cầu ban đầu CÒN BƯỚC TIẾP THEO (ví dụ: gửi thông báo Slack/Email, tổng hợp thêm...), hãy tiếp tục sử dụng công cụ phù hợp để hoàn tất.',
     '3. Nếu TẤT CẢ CÁC BƯỚC ĐÃ XONG, hãy viết câu trả lời hoàn chỉnh để báo cáo kết quả cho người dùng.',
+  ].join('\n');
+}
+
+// Prompt của lượt chạy tiếp sau khi người dùng hoàn tất liên kết OAuth cho provider bị thiếu quyền.
+export function buildAuthResumedPrompt(input: {
+  originalPrompt: string;
+  provider: string;
+  toolName?: string;
+  priorToolCalls?: readonly ToolCallTraceDto[];
+}): string {
+  const { originalPrompt, provider, toolName, priorToolCalls } = input;
+  const priorSection = buildPriorCompletedStepsSection(priorToolCalls);
+  const targetDesc = toolName ? `${provider}.${toolName}` : provider;
+
+  return [
+    '[BỐI CẢNH KHÔI PHỤC SAU XÁC THỰC]:',
+    `- Yêu cầu gốc: "${originalPrompt}"`,
+    `- Người dùng VỪA LIÊN KẾT XONG tài khoản OAuth cho tích hợp "${provider}" (trước đó bị gián đoạn tại "${targetDesc}").`,
+    ...priorSection,
+    '',
+    '[CHỈ DẪN TIẾP TỤC]:',
+    '1. Không chạy lại các bước đọc/tính toán đã hoàn tất thành công ở trên nếu kết quả vẫn còn hiệu lực.',
+    `2. Thực hiện tiếp thao tác với "${provider}" và hoàn tất các bước còn lại trong yêu cầu gốc (nếu là thao tác ghi rủi ro cao, hệ thống vẫn sẽ kiểm tra duyệt như bình thường).`,
   ].join('\n');
 }
 

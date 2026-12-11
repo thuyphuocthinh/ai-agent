@@ -37,6 +37,10 @@ export class GeminiStrategy implements LlmStrategy {
     }
   }
 
+  isConfigured(): boolean {
+    return Boolean(this.genAI);
+  }
+
   startChat(opts: LlmChatOptions): LlmChatSession {
     if (!this.genAI) {
       throw new RpcException(ORCHESTRATION_ERROR.LLM_PROVIDER_NOT_CONFIGURED);
@@ -139,10 +143,10 @@ export class GeminiStrategy implements LlmStrategy {
   private toGeminiSchema(
     schema: Record<string, unknown>,
   ): FunctionDeclarationSchema {
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars -- lấy ra để LOẠI khỏi `rest`, không cần dùng trực tiếp.
-    const { $schema, additionalProperties, properties, items, ...rest } =
-      schema;
+    const { properties, items, ...rest } = schema;
     const cleaned: Record<string, unknown> = { ...rest };
+    delete cleaned.$schema;
+    delete cleaned.additionalProperties;
 
     // Gemini bắt buộc enum string phải có thêm "format: enum" (EnumStringSchema)
     // — JSON Schema chuẩn (OpenAI/Anthropic dùng) chỉ cần "enum", không cần field

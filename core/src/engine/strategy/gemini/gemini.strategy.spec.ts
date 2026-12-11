@@ -335,5 +335,36 @@ describe('GeminiStrategy', () => {
         }),
       );
     });
+
+    it('tracks cachedContentTokenCount in GeminiChatSession and reports isConfigured accurately', async () => {
+      expect(strategy.isConfigured()).toBe(true);
+      delete process.env.GEMINI_API_KEY;
+      const unconfigured = await createStrategy();
+      expect(unconfigured.isConfigured()).toBe(false);
+
+      const runTree: { metadata?: { usage_metadata?: { cached_tokens?: number } } } = {};
+      mockGetCurrentRunTree.mockReturnValue(runTree);
+      mockChatSendMessage.mockResolvedValueOnce({
+        stream: mockStream([{ text: () => 'ok' }]),
+        response: Promise.resolve({
+          functionCalls: () => [],
+          usageMetadata: {
+            promptTokenCount: 2000,
+            candidatesTokenCount: 100,
+            cachedContentTokenCount: 1500,
+          },
+        }),
+      });
+
+      const session = strategy.startChat({
+        model: 'gemini-2.5-flash',
+        systemInstruction: 'sys',
+        tools: [],
+        history: [],
+      });
+      await session.sendMessage('hi');
+
+      expect(runTree.metadata?.usage_metadata?.cached_tokens).toBe(1500);
+    });
   });
 });

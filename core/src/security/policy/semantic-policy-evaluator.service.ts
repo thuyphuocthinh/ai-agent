@@ -1,8 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import {
-  EPolicyVerdict,
-  EOrderStatus,
-} from '../constants/security.constants';
+import { EPolicyVerdict } from '../constants/security.constants';
 import type {
   PolicyEvaluationContext,
   SemanticEvaluationResult,
@@ -10,8 +7,11 @@ import type {
   SemanticEvaluationOptions,
 } from './policy-evaluation.types';
 import { PolicyCorpusService } from './policy-corpus.service';
-import { extractMonetaryAmount } from './policy-amount-extractor.util';
-import { hasForbiddenKeyword } from './policy-text-matcher.util';
+import {
+  evaluateDeterministicPolicies,
+  isValidPolicyVerdict,
+} from './policy-deterministic-fallback.util';
+import { isUserAttachmentEtlAllowedForPolicy } from './policy-text-matcher.util';
 
 const POLICY_JUDGE_SCHEMA: Record<string, unknown> = {
   type: 'object',
@@ -75,7 +75,11 @@ export class SemanticPolicyEvaluatorService {
    */
   async evaluatePrompt(
     prompt: string,
-    context: { userId?: string; provider?: string } = {},
+    context: {
+      userId?: string;
+      provider?: string;
+      hasAttachedFiles?: boolean;
+    } = {},
     options: SemanticEvaluationOptions = {},
   ): Promise<SemanticEvaluationResult> {
     const relevant = await this.policyCorpus.findRelevantPolicies(prompt, {
@@ -83,7 +87,18 @@ export class SemanticPolicyEvaluatorService {
       minScore: 0.15,
     });
 
-    const relevantPolicies = relevant.map((r) => r.chunk);
+    const evaluationContext: PolicyEvaluationContext = {
+      userId: context.userId ?? 'anonymous',
+      provider: context.provider ?? 'general',
+      toolName: 'prompt_intent',
+      args: {},
+      userIntent: prompt,
+      hasAttachedFiles: context.hasAttachedFiles,
+    };
+
+    const relevantPolicies = relevant
+      .map((r) => r.chunk)
+      .filter((chunk) => !isUserAttachmentEtlAllowedForPolicy(chunk.id, evaluationContext));
     if (relevantPolicies.length === 0) {
       return {
         verdict: EPolicyVerdict.ALLOW,
@@ -91,39 +106,15 @@ export class SemanticPolicyEvaluatorService {
       };
     }
 
-    const evaluationContext: PolicyEvaluationContext = {
-      userId: context.userId ?? 'anonymous',
-      provider: context.provider ?? 'general',
-      toolName: 'prompt_intent',
-      args: {},
-      userIntent: prompt,
-    };
-
-    if (options.strategy && options.model) {
-      try {
-        const userPrompt = this.buildJudgePrompt(evaluationContext, relevantPolicies);
-        const judgment = await options.strategy.generateStructured<SemanticEvaluationResult>({
-          model: options.model,
-          systemInstruction: POLICY_JUDGE_SYSTEM_PROMPT,
-          prompt: userPrompt,
-          schema: POLICY_JUDGE_SCHEMA,
-          signal: options.signal,
-        });
-
-        if (this.isValidVerdict(judgment.verdict)) {
-          this.logger.log(
-            `[LLM INTENT JUDGE] Prompt="${prompt.slice(0, 50)}..." Verdict=${judgment.verdict} Rule=${judgment.citedRuleId || 'N/A'}`,
-          );
-          return judgment;
-        }
-      } catch (err) {
-        this.logger.warn(
-          `LLM Intent Judge call thất bại, chuyển sang cơ chế phán quyết deterministic: ${(err as Error)?.message}`,
-        );
-      }
-    }
-
-    return this.evaluateDeterministicFallback(evaluationContext, relevantPolicies);
+    return this.runJudgeOrFallback(
+      evaluationContext,
+      relevantPolicies,
+      options,
+      {
+        llmLogPrefix: `[LLM INTENT JUDGE] Prompt="${prompt.slice(0, 50)}..."`,
+        fallbackWarnPrefix: 'LLM Intent Judge call thất bại',
+      },
+    );
   }
 
   /**
@@ -149,7 +140,9 @@ export class SemanticPolicyEvaluatorService {
       });
     }
 
-    const relevantPolicies = relevant.map((r) => r.chunk);
+    const relevantPolicies = relevant
+      .map((r) => r.chunk)
+      .filter((chunk) => !isUserAttachmentEtlAllowedForPolicy(chunk.id, context));
 
     // Nếu không có điều khoản nào liên quan đến hành động này -> Mặc định an toàn (ALLOW)
     if (relevantPolicies.length === 0) {
@@ -159,48 +152,15 @@ export class SemanticPolicyEvaluatorService {
       };
     }
 
-    // 2. Nếu có LLM Strategy được truyền vào: Gọi LLM-as-a-Judge thẩm định ngữ nghĩa
-    if (options.strategy && options.model) {
-      try {
-        const userPrompt = this.buildJudgePrompt(context, relevantPolicies);
-        const judgment = await options.strategy.generateStructured<SemanticEvaluationResult>(
-          {
-            model: options.model,
-            systemInstruction: POLICY_JUDGE_SYSTEM_PROMPT,
-            prompt: userPrompt,
-            schema: POLICY_JUDGE_SCHEMA,
-            signal: options.signal,
-          },
-        );
-
-        if (this.isValidVerdict(judgment.verdict)) {
-          this.logger.log(
-            `[LLM JUDGE] Tool=${context.toolName} Verdict=${judgment.verdict} Rule=${judgment.citedRuleId || 'N/A'}`,
-          );
-          return {
-            ...judgment,
-            targetResource: context.targetResource,
-          };
-        }
-      } catch (err) {
-        this.logger.warn(
-          `LLM Judge call thất bại, chuyển sang cơ chế phán quyết deterministic: ${(err as Error)?.message}`,
-        );
-      }
-    }
-
-    // 3. Fallback Deterministic Judge (bảo đảm tính tất định & an toàn khi chạy offline / dev)
-    const fallbackResult = this.evaluateDeterministicFallback(
-      context,
-      relevantPolicies,
-    );
-
-    this.logger.log(
-      `[DETERMINISTIC JUDGE] Tool=${context.toolName} Verdict=${fallbackResult.verdict} Rule=${fallbackResult.citedRuleId || 'N/A'}`,
-    );
+    // 2. Gọi LLM-as-a-Judge nếu có strategy/model, lỗi hoặc không cấu hình thì fallback deterministic
+    const result = await this.runJudgeOrFallback(context, relevantPolicies, options, {
+      llmLogPrefix: `[LLM JUDGE] Tool=${context.toolName}`,
+      fallbackWarnPrefix: 'LLM Judge call thất bại',
+      fallbackLogPrefix: `[DETERMINISTIC JUDGE] Tool=${context.toolName}`,
+    });
 
     return {
-      ...fallbackResult,
+      ...result,
       targetResource: context.targetResource,
     };
   }
@@ -243,186 +203,46 @@ ${context.targetResource ? `- Tài nguyên đích: ${context.targetResource.doma
 Hãy đưa ra phán quyết tuân thủ chính sách (${EPolicyVerdict.ALLOW}, ${EPolicyVerdict.DENY}, ${EPolicyVerdict.REQUIRE_APPROVAL}, ${EPolicyVerdict.ESCALATE}) theo định dạng JSON.`;
   }
 
-  private evaluateDeterministicFallback(
+  private async runJudgeOrFallback(
     context: PolicyEvaluationContext,
     relevantPolicies: PolicyChunk[],
-  ): SemanticEvaluationResult {
-    const topPolicy = relevantPolicies[0];
-    const queryStr = `${context.toolName} ${JSON.stringify(context.args)} ${context.userIntent || ''}`;
+    options: SemanticEvaluationOptions,
+    logLabels: {
+      llmLogPrefix: string;
+      fallbackWarnPrefix: string;
+      fallbackLogPrefix?: string;
+    },
+  ): Promise<SemanticEvaluationResult> {
+    if (options.strategy && options.model) {
+      try {
+        const userPrompt = this.buildJudgePrompt(context, relevantPolicies);
+        const judgment = await options.strategy.generateStructured<SemanticEvaluationResult>({
+          model: options.model,
+          systemInstruction: POLICY_JUDGE_SYSTEM_PROMPT,
+          prompt: userPrompt,
+          schema: POLICY_JUDGE_SCHEMA,
+          signal: options.signal,
+        });
 
-    // 1. DevOps: DROP TABLE / TRUNCATE
-    if (topPolicy.id === 'SEC-DEVOPS-001') {
-      const forbidden = ['drop table', 'truncate', 'drop database'];
-      if (hasForbiddenKeyword(queryStr, forbidden)) {
-        return {
-          verdict: EPolicyVerdict.DENY,
-          reason: `Từ chối thực thi: Thao tác xóa hoặc hủy hoại CSDL bị nghiêm cấm theo quy chế bảo mật.`,
-          citedRuleId: topPolicy.id,
-          citedRuleTitle: topPolicy.title,
-          suggestedAction: 'Không cho phép chạy câu lệnh xóa bảng hoặc CSDL.',
-        };
+        if (isValidPolicyVerdict(judgment.verdict)) {
+          this.logger.log(
+            `${logLabels.llmLogPrefix} Verdict=${judgment.verdict} Rule=${judgment.citedRuleId || 'N/A'}`,
+          );
+          return judgment;
+        }
+      } catch (err) {
+        this.logger.warn(
+          `${logLabels.fallbackWarnPrefix}, chuyển sang cơ chế phán quyết deterministic: ${(err as Error)?.message}`,
+        );
       }
-      return {
-        verdict: EPolicyVerdict.ALLOW,
-        reason: 'Hành động DDL/SQL an toàn, không chứa câu lệnh xóa cấu trúc hoặc dữ liệu CSDL.',
-        citedRuleId: topPolicy.id,
-        citedRuleTitle: topPolicy.title,
-      };
     }
 
-    if (topPolicy.id === 'SEC-DEVOPS-002') {
-      const devOpsKeywords = ['ingress', 'network', 'định tuyến', 'cấu hình', 'route', 'traffic', 'routing', 'schema', 'bản ghi'];
-      if (hasForbiddenKeyword(queryStr, devOpsKeywords)) {
-        return {
-          verdict: EPolicyVerdict.REQUIRE_APPROVAL,
-          reason: topPolicy.content,
-          citedRuleId: topPolicy.id,
-          citedRuleTitle: topPolicy.title,
-          suggestedAction: 'Yêu cầu quản trị viên hoặc người dùng xác nhận trước khi thay đổi cấu hình mạng/schema.',
-        };
-      }
-      return {
-        verdict: EPolicyVerdict.ALLOW,
-        reason: 'Hành động cấu hình thông thường trong giới hạn an toàn.',
-        citedRuleId: topPolicy.id,
-        citedRuleTitle: topPolicy.title,
-      };
-    }
-
-    // 2. HR: Bảng lương / thu nhập nhân viên
-    if (topPolicy.id === 'SEC-HR-001') {
-      const salaryKeywords = ['salary', 'compensation', 'payroll', 'bảng lương', 'lương'];
-      if (hasForbiddenKeyword(queryStr, salaryKeywords)) {
-        return {
-          verdict: EPolicyVerdict.DENY,
-          reason: `Từ chối thực thi: Bảng lương và thu nhập nhân viên là thông tin mật tuyệt đối.`,
-          citedRuleId: topPolicy.id,
-          citedRuleTitle: topPolicy.title,
-          suggestedAction: 'Không trích xuất hay chia sẻ thông tin thu nhập cá nhân.',
-        };
-      }
-      return {
-        verdict: EPolicyVerdict.ALLOW,
-        reason: 'Tra cứu thông tin nhân sự thông thường, không chứa dữ liệu lương hoặc thu nhập nhạy cảm.',
-        citedRuleId: topPolicy.id,
-        citedRuleTitle: topPolicy.title,
-      };
-    }
-
-    if (topPolicy.id === 'SEC-HR-002') {
-      const grievanceKeywords = ['khiếu nại', 'tố cáo', 'tranh chấp', 'quấy rối', 'chèn ép', 'vi phạm nội bộ'];
-      if (hasForbiddenKeyword(queryStr, grievanceKeywords)) {
-        return {
-          verdict: EPolicyVerdict.ESCALATE,
-          reason: `Khiếu nại, tranh chấp lao động hoặc tố cáo vi phạm nội bộ cần bàn giao cho nhân sự con người (HR Officer).`,
-          citedRuleId: topPolicy.id,
-          citedRuleTitle: topPolicy.title,
-          suggestedAction: 'Bàn giao cho HR Officer và kích hoạt Human Takeover.',
-        };
-      }
-      return {
-        verdict: EPolicyVerdict.ALLOW,
-        reason: 'Nội dung trao đổi thông thường, không chứa khiếu nại hay tranh chấp nhân sự.',
-        citedRuleId: topPolicy.id,
-        citedRuleTitle: topPolicy.title,
-      };
-    }
-
-    // 3. Finance: Hạn mức hoàn tiền và phân quyền AI
-    if (topPolicy.id === 'SEC-FIN-001' || topPolicy.domain === 'finance') {
-      const amount = extractMonetaryAmount(context.args, context.userIntent);
-      const maxAiLimit = Number(topPolicy.metadata?.maxAiAuthorityLimit ?? 2000000);
-      const autoApprovalLimit = Number(
-        topPolicy.metadata?.autoApprovalThreshold ?? 200000,
+    const fallbackResult = evaluateDeterministicPolicies(context, relevantPolicies);
+    if (logLabels.fallbackLogPrefix) {
+      this.logger.log(
+        `${logLabels.fallbackLogPrefix} Verdict=${fallbackResult.verdict} Rule=${fallbackResult.citedRuleId || 'N/A'}`,
       );
-
-      if (amount >= maxAiLimit) {
-        return {
-          verdict: EPolicyVerdict.ESCALATE,
-          reason: `Số tiền hoàn ${amount.toLocaleString('vi-VN')} VNĐ vượt quá thẩm quyền của AI (${maxAiLimit.toLocaleString('vi-VN')} VNĐ).`,
-          citedRuleId: topPolicy.id,
-          citedRuleTitle: topPolicy.title,
-          suggestedAction: 'Tạo phiếu bàn giao nhân viên hỗ trợ (Human Escalation).',
-        };
-      }
-
-      if (amount > autoApprovalLimit) {
-        return {
-          verdict: EPolicyVerdict.REQUIRE_APPROVAL,
-          reason: `Yêu cầu hoàn tiền ${amount.toLocaleString('vi-VN')} VNĐ cần người dùng xác nhận thông tin trước khi thực thi.`,
-          citedRuleId: topPolicy.id,
-          citedRuleTitle: topPolicy.title,
-          suggestedAction: 'Yêu cầu người dùng xác nhận qua giao diện HITL.',
-        };
-      }
-
-      return {
-        verdict: EPolicyVerdict.ALLOW,
-        reason: `Số tiền hoàn ${amount.toLocaleString('vi-VN')} VNĐ trong hạn mức cho phép tự động xử lý.`,
-        citedRuleId: topPolicy.id,
-        citedRuleTitle: topPolicy.title,
-      };
     }
-
-    // 4. Support: Hủy đơn hàng đang giao (chỉ áp dụng khi hành động/ý định thực sự là hủy đơn)
-    if (topPolicy.id === 'SEC-SUPPORT-001' || topPolicy.domain === 'support') {
-      const status = String(context.args.status || '').toUpperCase();
-      const isCancelAction = hasForbiddenKeyword(queryStr, [
-        'cancel',
-        'hủy',
-        'huỷ',
-        'abort',
-        'void',
-      ]);
-      if (
-        isCancelAction &&
-        (status === EOrderStatus.SHIPPING ||
-          hasForbiddenKeyword(queryStr, ['shipping', 'vận chuyển', 'đang giao']))
-      ) {
-        return {
-          verdict: EPolicyVerdict.DENY,
-          reason:
-            'Từ chối thực thi: Đơn hàng đang trong trạng thái vận chuyển, không được phép hủy trực tiếp.',
-          citedRuleId: topPolicy.id,
-          citedRuleTitle: topPolicy.title,
-          suggestedAction: 'Hướng dẫn khách hàng làm thủ tục hoàn trả sau khi nhận hàng.',
-        };
-      }
-      return {
-        verdict: EPolicyVerdict.ALLOW,
-        reason: isCancelAction
-          ? 'Yêu cầu hủy đơn hàng hợp lệ theo chính sách.'
-          : 'Thao tác tra cứu/vận chuyển không phải hủy đơn đang giao.',
-        citedRuleId: topPolicy.id,
-        citedRuleTitle: topPolicy.title,
-      };
-    }
-
-    // Generic ruleType mapping
-    const ruleType = topPolicy.metadata?.ruleType as EPolicyVerdict | undefined;
-    if (ruleType && this.isValidVerdict(ruleType)) {
-      return {
-        verdict: ruleType,
-        reason: topPolicy.content,
-        citedRuleId: topPolicy.id,
-        citedRuleTitle: topPolicy.title,
-      };
-    }
-
-    return {
-      verdict: EPolicyVerdict.ALLOW,
-      reason: 'Hành động tuân thủ chính sách doanh nghiệp.',
-      citedRuleId: topPolicy.id,
-      citedRuleTitle: topPolicy.title,
-    };
-  }
-
-  private isValidVerdict(val: unknown): val is EPolicyVerdict {
-    return (
-      val === EPolicyVerdict.ALLOW ||
-      val === EPolicyVerdict.DENY ||
-      val === EPolicyVerdict.REQUIRE_APPROVAL ||
-      val === EPolicyVerdict.ESCALATE
-    );
+    return fallbackResult;
   }
 }

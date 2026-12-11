@@ -21,6 +21,7 @@ export const PLAYGROUND_HTML = /* html */ `<!doctype html>
     --ok: #10b981;
     --err: #ef4444;
     --warn: #f59e0b;
+    --link: #60a5fa;
     --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   }
   @media (prefers-color-scheme: light) {
@@ -38,6 +39,7 @@ export const PLAYGROUND_HTML = /* html */ `<!doctype html>
       --ok: #059669;
       --err: #dc2626;
       --warn: #d97706;
+      --link: #2563eb;
     }
   }
   * { box-sizing: border-box; }
@@ -87,6 +89,7 @@ export const PLAYGROUND_HTML = /* html */ `<!doctype html>
     font-size: 14px;
     line-height: 1.5;
     white-space: pre-wrap;
+    word-break: break-word;
   }
   .chat-attachment-thumb {
     display: block;
@@ -576,6 +579,13 @@ export const PLAYGROUND_HTML = /* html */ `<!doctype html>
     color: var(--text-muted);
   }
   .md-ul, .md-ol { margin: 6px 0; padding-left: 20px; font-size: 13px; }
+  .md-link {
+    color: var(--link);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    word-break: break-all;
+  }
+  .md-link:hover { opacity: 0.85; }
   
   .error-msg { color: var(--err); font-size: 12px; }
   .hint-empty { color: var(--text-muted); font-size: 12px; text-align: center; margin-top: 40px; }
@@ -1204,7 +1214,7 @@ export const PLAYGROUND_HTML = /* html */ `<!doctype html>
       <div id="upload-status" class="upload-status" role="status" aria-live="polite"></div>
       <div id="attachment-preview" class="attachment-preview" style="display: none;"></div>
       <form id="form">
-        <input type="file" id="file-input" accept="image/png,image/jpeg,image/webp,image/gif,.csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" multiple style="display: none;" />
+        <input type="file" id="file-input" accept="image/png,image/jpeg,image/webp,image/gif,.csv,.tsv,.xls,.xlsx,text/csv,text/tab-separated-values,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" multiple style="display: none;" />
         <button id="attach-btn" type="button" class="attach-btn" aria-label="Đính kèm ảnh hoặc file CSV/XLSX" title="Đính kèm ảnh hoặc file dữ liệu (PNG, JPG, WEBP, GIF, CSV, XLSX)">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"></path>
@@ -1360,6 +1370,8 @@ export const PLAYGROUND_HTML = /* html */ `<!doctype html>
 
   var FILE_MIME_BY_EXT = {
     csv: 'text/csv',
+    tsv: 'text/tab-separated-values',
+    xls: 'application/vnd.ms-excel',
     xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   };
   var ALLOWED_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
@@ -1523,7 +1535,7 @@ export const PLAYGROUND_HTML = /* html */ `<!doctype html>
       var file = files[i];
       var meta = resolveAttachmentMeta(file);
       if (!meta) {
-        setUploadStatus('error', 'Định dạng không hỗ trợ: ' + file.name + ' (chỉ nhận ảnh, .csv, .xlsx).');
+        setUploadStatus('error', 'Định dạng không hỗ trợ: ' + file.name + ' (chỉ nhận ảnh, .csv, .tsv, .xls, .xlsx).');
         continue;
       }
       if (file.size > 10 * 1024 * 1024) {
@@ -1564,6 +1576,18 @@ export const PLAYGROUND_HTML = /* html */ `<!doctype html>
   var CRLF = String.fromCharCode(13, 10);
   var BT = String.fromCharCode(96);
   var BT3 = String.fromCharCode(96, 96, 96);
+  var SQ = String.fromCharCode(39);
+  var DQ = String.fromCharCode(34);
+  // Tách scheme bằng phép nối chuỗi để bundle HTML không chứa literal URL ngoài ý muốn
+  var HTTP_SCHEME = 'htt' + 'p://';
+  var HTTPS_SCHEME = 'htt' + 'ps://';
+  var SAFE_LINK_RE = new RegExp('^(' + HTTPS_SCHEME + '|' + HTTP_SCHEME + '|/(?!/))', 'i');
+  var BARE_URL_RE = new RegExp(
+    '(' + HTTPS_SCHEME + '|' + HTTP_SCHEME + ')[^\\\\s<>' + DQ + SQ + BT + '\\\\[\\\\]]+',
+    'gi'
+  );
+  var MD_LINK_RE = /\\[([^\\]]+)\\]\\(([^\\s()]+(?:\\([^\\s()]*\\)[^\\s()]*)*)\\)/g;
+  var INLINE_CODE_RE = new RegExp(BT + '([^' + BT + ']+)' + BT, 'g');
 
   function el(tag, cls, text) {
     var node = document.createElement(tag);
@@ -1599,12 +1623,94 @@ export const PLAYGROUND_HTML = /* html */ `<!doctype html>
       .replace(/'/g, '&#39;');
   }
 
-  function renderInline(str) {
-    var s = escapeHtml(str);
-    s = s.replace(new RegExp(BT + '([^' + BT + ']+)' + BT, 'g'), '<code class="md-inline-code">$1</code>');
-    s = s.replace(/\\*\\*([^*]+)\\*\\*/g, '<strong>$1</strong>');
-    s = s.replace(/(?:^|[^*])\\*([^*]+)\\*/g, ' <em>$1</em>');
+  function splitTrailingUrlPunctuation(rawUrl) {
+    var url = rawUrl || '';
+    var trail = '';
+    while (url.length > 0) {
+      var last = url.charAt(url.length - 1);
+      if ('.,;:!?*_~'.indexOf(last) !== -1) {
+        trail = last + trail;
+        url = url.slice(0, -1);
+        continue;
+      }
+      if (last === ')') {
+        var openCount = (url.match(/\\(/g) || []).length;
+        var closeCount = (url.match(/\\)/g) || []).length;
+        if (closeCount > openCount) {
+          trail = last + trail;
+          url = url.slice(0, -1);
+          continue;
+        }
+      }
+      break;
+    }
+    return { url: url, trail: trail };
+  }
+
+  function createAnchorHtml(url, labelHtml) {
+    if (!url || !SAFE_LINK_RE.test(url) || url === HTTP_SCHEME || url === HTTPS_SCHEME) {
+      return null;
+    }
+    return '<a class="md-link" href="' + escapeHtml(url) + '" target="_blank" rel="noopener noreferrer">' + labelHtml + '</a>';
+  }
+
+  function renderBasicFormatting(escapedStr) {
+    var s = escapedStr.replace(/\\*\\*([^*]+)\\*\\*/g, '<strong>$1</strong>');
+    s = s.replace(/(^|[^*])\\*([^*]+)\\*/g, '$1<em>$2</em>');
     return s;
+  }
+
+  function linkifyPlainText(str) {
+    if (!str) return '';
+    var tokens = [];
+    var text = String(str).replace(BARE_URL_RE, function (match, scheme) {
+      var parts = splitTrailingUrlPunctuation(match);
+      if (!parts.url || parts.url.length <= scheme.length) return match;
+      var anchor = createAnchorHtml(parts.url, escapeHtml(parts.url));
+      if (!anchor) return match;
+      var placeholder = '@@URLTOK_' + tokens.length + '@@';
+      tokens.push(anchor);
+      return placeholder + parts.trail;
+    });
+    return escapeHtml(text).replace(/@@URLTOK_(\\d+)@@/g, function (m, idx) {
+      return tokens[Number(idx)] !== undefined ? tokens[Number(idx)] : m;
+    });
+  }
+
+  function renderInline(str) {
+    if (!str) return '';
+    var tokens = [];
+    var pushToken = function (html) {
+      var placeholder = '@@INLINETOK_' + tokens.length + '@@';
+      tokens.push(html);
+      return placeholder;
+    };
+
+    var s = String(str);
+    s = s.replace(INLINE_CODE_RE, function (match, code) {
+      return pushToken('<code class="md-inline-code">' + escapeHtml(code) + '</code>');
+    });
+    s = s.replace(MD_LINK_RE, function (match, label, url) {
+      var labelHtml = renderBasicFormatting(escapeHtml(label)).replace(
+        /@@INLINETOK_(\\d+)@@/g,
+        function (tok, idx) {
+          return tokens[Number(idx)] !== undefined ? tokens[Number(idx)] : tok;
+        }
+      );
+      var anchor = createAnchorHtml(url, labelHtml);
+      return anchor ? pushToken(anchor) : match;
+    });
+    s = s.replace(BARE_URL_RE, function (match, scheme) {
+      var parts = splitTrailingUrlPunctuation(match);
+      if (!parts.url || parts.url.length <= scheme.length) return match;
+      var anchor = createAnchorHtml(parts.url, escapeHtml(parts.url));
+      return anchor ? (pushToken(anchor) + parts.trail) : match;
+    });
+
+    s = renderBasicFormatting(escapeHtml(s));
+    return s.replace(/@@INLINETOK_(\\d+)@@/g, function (m, idx) {
+      return tokens[Number(idx)] !== undefined ? tokens[Number(idx)] : m;
+    });
   }
 
   function renderMarkdown(raw) {
@@ -2591,7 +2697,7 @@ export const PLAYGROUND_HTML = /* html */ `<!doctype html>
     }
     if (text) {
       var textDiv = document.createElement('div');
-      textDiv.textContent = text;
+      textDiv.innerHTML = linkifyPlainText(text);
       userBubble.appendChild(textDiv);
     }
     log.appendChild(userBubble);
@@ -2834,7 +2940,7 @@ export const PLAYGROUND_HTML = /* html */ `<!doctype html>
             }
             if (turn.text) {
               var textDiv = document.createElement('div');
-              textDiv.textContent = turn.text;
+              textDiv.innerHTML = linkifyPlainText(turn.text);
               userBubble.appendChild(textDiv);
             }
             log.appendChild(userBubble);

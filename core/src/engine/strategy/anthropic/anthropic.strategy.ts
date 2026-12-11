@@ -37,6 +37,10 @@ export class AnthropicStrategy implements LlmStrategy {
     }
   }
 
+  isConfigured(): boolean {
+    return Boolean(this.client);
+  }
+
   startChat(opts: LlmChatOptions): LlmChatSession {
     if (!this.client) {
       throw new RpcException(ORCHESTRATION_ERROR.LLM_PROVIDER_NOT_CONFIGURED);

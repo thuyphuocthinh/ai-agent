@@ -26,6 +26,10 @@ export class MockStrategy implements LlmStrategy {
     return process.env.LOAD_TEST_AGENT_PROVIDER || 'sql_server';
   }
 
+  isConfigured(): boolean {
+    return true;
+  }
+
   startChat(opts: LlmChatOptions): LlmChatSession {
     this.logger.log(
       `startChat (LOAD_TEST_MODE) with ${opts.tools.length} tools`,

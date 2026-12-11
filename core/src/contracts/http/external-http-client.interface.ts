@@ -28,4 +28,5 @@ export class ExternalHttpError extends Error {
 
 export interface IExternalHttpClient {
   requestJson<TResponse>(options: ExternalHttpRequestOptions): Promise<TResponse>;
+  requestBuffer(options: ExternalHttpRequestOptions): Promise<Buffer>;
 }

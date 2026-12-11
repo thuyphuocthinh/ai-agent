@@ -56,10 +56,13 @@ export class RunReactLoopRequestDto {
   // Transient Authorization header forwarded to downstream MCP tools for the active turn.
   authHeader?: string;
   runtimeContext?: RuntimeContextOptions;
+  hasAttachedFiles?: boolean;
   // Các tool calls đã chạy ở vòng trước khi tạm dừng HITL (truyền lại để seed cache & tránh gọi trùng).
   priorToolCalls?: ToolCallTraceDto[];
   // Các tool destructive đã được người dùng duyệt & thực thi thành công trong turn hiện tại.
   completedApprovedCalls?: CompletedApprovedCall[];
+  // Tạm dừng checkpoint AUTH_REQUIRED khi gặp tool thiếu/hết hạn OAuth thay vì chỉ trả lỗi text.
+  pauseOnAuthError?: boolean;
 }
 
 export class ToolCallTraceDto {

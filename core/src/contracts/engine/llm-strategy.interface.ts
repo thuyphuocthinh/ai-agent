@@ -80,6 +80,7 @@ export interface LlmStructuredOptions {
 
 export interface LlmStrategy {
   readonly id: string;
+  isConfigured?(): boolean;
   startChat(opts: LlmChatOptions): LlmChatSession;
   /** Sinh 1 object JSON theo đúng `schema` — dùng cho Supervisor (không cần chat/tool). */
   generateStructured<T>(opts: LlmStructuredOptions): Promise<T>;

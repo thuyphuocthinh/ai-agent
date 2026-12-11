@@ -416,5 +416,30 @@ describe('ApprovalRequestService', () => {
       ).rejects.toThrow();
       expect(mockCheckpoint.claim).not.toHaveBeenCalled();
     });
+
+    it('accepts action="approve" when checkpoint kind is AUTH_REQUIRED and enqueues PROCESS_APPROVAL', async () => {
+      const authCheckpoint = {
+        ...checkpoint,
+        kind: ECheckpointKind.AUTH_REQUIRED,
+      };
+      mockCheckpoint.findPendingByReplyMessageId.mockResolvedValue(authCheckpoint);
+
+      await service.resolveApproval({
+        userId: 'user-1',
+        messageId: 'approval-msg-1',
+        action: EApprovalAction.APPROVE,
+      });
+
+      expect(mockCheckpoint.claim).toHaveBeenCalledWith({
+        id: 'checkpoint-1',
+        toStatus: OrchestrationCheckpointStatus.APPROVED,
+      });
+      expect(mockQueueService.addJob).toHaveBeenCalledWith(
+        EQueueName.AI_ORCHESTRATION_QUEUE,
+        EJobName.PROCESS_APPROVAL,
+        { checkpointId: 'checkpoint-1', userId: 'user-1' },
+        { attempts: 1 },
+      );
+    });
   });
 });

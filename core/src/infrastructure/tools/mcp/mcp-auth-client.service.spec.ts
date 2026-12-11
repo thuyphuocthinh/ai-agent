@@ -12,7 +12,7 @@ describe('McpAuthClientService', () => {
   let service: McpAuthClientService;
 
   beforeEach(() => {
-    mockHttpClient = { requestJson: jest.fn() };
+    mockHttpClient = { requestJson: jest.fn(), requestBuffer: jest.fn() };
     process.env.MCP_AUTH_BASE_URL = 'http://127.0.0.1:3019';
     process.env.MCP_AUTH_CLIENT_ID = 'client-1';
     process.env.MCP_AUTH_CLIENT_SECRET = 'secret-1';

@@ -297,7 +297,7 @@ export class ChatService {
     );
 
     const data: IProcessAiTriggerJobData = {
-      userId: session.userId,
+      userId: options.userId ?? session.userId,
       channelId: session.conversationId,
       conversationId: session.conversationId,
       workspaceId: session.tenantId,

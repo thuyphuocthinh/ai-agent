@@ -32,15 +32,16 @@ import {
   IConversationArtifactStore,
 } from '../../contracts/storage/conversation-artifact.interface';
 import { CircuitBreakerService } from '../../infrastructure/resilience/circuit-breaker.service';
+import { MetricsRegistryService } from '../../infrastructure/resilience/metrics-registry.service';
 import { AgentCancellationService } from '../cancellation/agent-cancellation.service';
 import { runCancellable } from '../cancellation/cancellable-run.util';
 import { TurnCancelledError } from './errors/turn-cancelled.error';
 import { capToolResultSize } from '../../common/text/token-budget.util';
 import { buildRuntimeContextPrompt } from '../../common/text/runtime-context-prompt.util';
-import type { RuntimeContextOptions } from '../../contracts/session/chat-session.interface';
 import { MemoryManagerService } from '../../memory/memory-manager.service';
 import { READ_SKILL_TOOL_NAME } from '../../infrastructure/tools/native/read-skill.tool';
 import { ReactLoopRun } from './react-loop-run';
+import type { EscalatedSessionHandle } from './react-loop.interface';
 import { ToolRepeatGuard } from './guards/tool-repeat-guard';
 import { TokenMicroBuffer } from './utils/token-micro-buffer.util';
 import { formatPersonaPrompt } from './utils/persona-prompt.util';
@@ -108,6 +109,8 @@ export class ReactLoopService {
     @Optional()
     @Inject(CONVERSATION_ARTIFACT_STORE)
     private readonly conversationArtifactStore?: IConversationArtifactStore,
+    @Optional()
+    private readonly metrics?: MetricsRegistryService,
   ) {}
 
   async run(
@@ -160,6 +163,7 @@ export class ReactLoopService {
               signal,
               repeatGuard,
               toolToProviderMap: prepared.toolToProviderMap,
+              escalateSession: prepared.escalateSession,
             },
             this.buildRunDeps(),
           );
@@ -213,7 +217,6 @@ export class ReactLoopService {
             dto.persona,
             dto.prompt,
             dto.contextSummary,
-            dto.runtimeContext,
           ),
         forcedSkillSlugs.length > 0
           ? Promise.resolve<ISkillMatch[]>([])
@@ -264,28 +267,56 @@ export class ReactLoopService {
         .catch(() => {});
     }
 
+    // Đặt phần tĩnh (systemInstruction + skill playbook) ở đầu và phần động (runtimeContext) ở cuối
+    // để tối đa tỷ lệ prefix cache hit across turns trên DeepSeek/OpenAI/Gemini.
+    const runtimeContextPrompt = buildRuntimeContextPrompt(dto.runtimeContext);
     const fullSystemInstruction = [
       systemInstruction,
       skillResolution.text,
+      runtimeContextPrompt,
     ]
-      .filter(Boolean)
+      .filter((part) => Boolean(part && part.trim()))
       .join('\n\n');
 
     this.logger.log(
       `run() userId=${dto.userId} provider=${dto.provider} providers=${targetProviders.join(',')} model=${model} toolsAvailable=${effectiveTools.length}/${mcpTools.length}`,
     );
 
+    const chatTools = effectiveTools.map((t) => ({
+      name: t.name,
+      description: t.description,
+      parameters: t.inputSchema,
+    }));
+
     const session = strategy.startChat({
       model,
       systemInstruction: fullSystemInstruction,
-      tools: effectiveTools.map((t) => ({
-        name: t.name,
-        description: t.description,
-        parameters: t.inputSchema,
-      })),
+      tools: chatTools,
       history: dto.history,
       temperature: ORCHESTRATION_CONSTANTS.REACT_LOOP_TEMPERATURE,
     });
+
+    const escalateSession = (
+      nextModelId: string,
+    ): EscalatedSessionHandle | undefined => {
+      if (this.llmFactory.canResolve && !this.llmFactory.canResolve(nextModelId)) {
+        return undefined;
+      }
+      const next = this.llmFactory.resolve(nextModelId);
+      const nextSession = next.strategy.startChat({
+        model: next.model,
+        systemInstruction: fullSystemInstruction,
+        tools: chatTools,
+        history: dto.history,
+        temperature: ORCHESTRATION_CONSTANTS.REACT_LOOP_TEMPERATURE,
+      });
+      return {
+        strategy: next.strategy,
+        model: next.model,
+        reactModelId: nextModelId,
+        session: nextSession,
+      };
+    };
 
     return {
       reactModelId,
@@ -294,6 +325,7 @@ export class ReactLoopService {
       session,
       effectiveTools,
       toolToProviderMap,
+      escalateSession,
     };
   }
 
@@ -304,6 +336,7 @@ export class ReactLoopService {
       mcpClient: this.toolProvider,
       agentStream: this.streamSink,
       circuitBreaker: this.circuitBreaker,
+      metrics: this.metrics,
       memoryManager: this.memoryManager,
       logger: this.logger,
       preflightGuard: this.preflightGuard,
@@ -523,7 +556,6 @@ export class ReactLoopService {
     persona?: PersonaDto,
     userPrompt?: string,
     contextSummary?: string,
-    runtimeContext?: RuntimeContextOptions,
   ): Promise<string> {
     const resourceContents = await this.buildResourcesBlock(
       provider,
@@ -542,7 +574,6 @@ export class ReactLoopService {
     systemInstruction += buildResourcesPrompt(resourceContents);
     systemInstruction += await this.buildPolicyGroundingBlock(userPrompt);
     systemInstruction += buildContextSummaryPrompt(contextSummary);
-    systemInstruction += buildRuntimeContextPrompt(runtimeContext);
 
     return systemInstruction;
   }

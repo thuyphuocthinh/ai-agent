@@ -76,6 +76,10 @@ export class OpenAiStrategy implements LlmStrategy {
     });
   }
 
+  isConfigured(): boolean {
+    return Boolean(this.client);
+  }
+
   private apiModel(model: string): string {
     return this.callsOpenAiDirectly ? model.replace(/^openai\//, '') : model;
   }
@@ -92,7 +96,7 @@ export class OpenAiStrategy implements LlmStrategy {
         prompt: string;
         schema: Record<string, unknown>;
       }) => {
-        let completion = (await this.client!.chat.completions.create(
+        let rawResult: unknown = await this.client!.chat.completions.create(
           {
             model: params.model,
             messages: [
@@ -110,18 +114,18 @@ export class OpenAiStrategy implements LlmStrategy {
             temperature: 0,
           },
           { signal: opts.signal },
-        )) as any;
+        );
 
-        if (typeof completion === 'string' || completion instanceof String) {
+        if (typeof rawResult === 'string' || rawResult instanceof String) {
           try {
-            let cleanRaw = stripNineRouterArtifacts(completion.toString());
+            let cleanRaw = stripNineRouterArtifacts(rawResult.toString());
             // Trích xuất JSON ngoài cùng an toàn (không dùng JsonExtractor để tránh bị lừa bởi ```python bên trong content)
             const firstBrace = cleanRaw.indexOf('{');
             const lastBrace = cleanRaw.lastIndexOf('}');
             if (firstBrace !== -1 && lastBrace !== -1) {
               cleanRaw = cleanRaw.substring(firstBrace, lastBrace + 1);
             }
-            completion = JSON.parse(cleanRaw);
+            rawResult = JSON.parse(cleanRaw) as unknown;
           } catch (e) {
             // ignore, let it fail below
             this.logger.error('OpenAI Error: Failed to parse completion', e);
@@ -132,6 +136,7 @@ export class OpenAiStrategy implements LlmStrategy {
         // "openai.generateStructured" này (bên trong hàm traceable() bọc).
         // cached_tokens (ver3.md — prompt caching) log thẳng ra để kiểm tra
         // nhanh qua pm2 log, không cần mở LangSmith dashboard.
+        const completion = rawResult as OpenAI.Chat.Completions.ChatCompletion;
         if (completion.usage) {
           const cachedTokens =
             completion.usage.prompt_tokens_details?.cached_tokens ?? 0;

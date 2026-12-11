@@ -168,6 +168,7 @@ export class ToolRiskGate {
           toolName: name,
           args,
           userIntent: this.dto.prompt,
+          hasAttachedFiles: this.dto.hasAttachedFiles,
         },
         {
           strategy: this.strategy,

@@ -1,0 +1,247 @@
+import { Readable } from 'stream';
+import type { UIMessageChunk } from 'ai';
+import { EApprovalAction, EVercelStreamChunkType } from '@agent/core/constants';
+import type { IStorageService, TurnStream } from '../../contracts';
+import type { TelegramBotApiClient } from '../../infrastructure/channels/telegram/telegram-bot-api.client';
+import type { ChatService } from './chat.service';
+import { TelegramAttachmentService } from './telegram/telegram-attachment.service';
+import { TelegramTurnStreamer } from './telegram/telegram-turn-streamer.service';
+import { TelegramBotService } from './telegram-bot.service';
+
+function makeStream(chunks: Array<Record<string, unknown>>): TurnStream {
+  const stream = new ReadableStream<UIMessageChunk>({
+    start(controller) {
+      for (const c of chunks) {
+        controller.enqueue(c as unknown as UIMessageChunk);
+      }
+      controller.close();
+    },
+  });
+  return {
+    sessionId: 'sess-tg-1',
+    stream,
+    cancel: jest.fn().mockResolvedValue(undefined),
+  };
+}
+
+describe('TelegramBotService', () => {
+  let chatService: jest.Mocked<Pick<ChatService, 'chat' | 'approve'>>;
+  let storageService: jest.Mocked<IStorageService>;
+  let telegramApi: jest.Mocked<TelegramBotApiClient>;
+  let service: TelegramBotService;
+  const allowed = new Set<number>([999]);
+
+  beforeEach(() => {
+    chatService = {
+      chat: jest.fn(),
+      approve: jest.fn(),
+    };
+    storageService = {
+      createPresignedUploadUrl: jest.fn().mockResolvedValue({
+        uploadUrl: 'http://localhost:3000/api/storage/local/attachments/f1.csv',
+        publicUrl: 'http://localhost:3000/api/storage/local/attachments/f1.csv',
+        key: 'attachments/f1.csv',
+        expiresInSeconds: 900,
+      }),
+      saveStream: jest.fn().mockResolvedValue({
+        status: 'success',
+        key: 'attachments/f1.csv',
+      }),
+      getFile: jest.fn(),
+    };
+    telegramApi = {
+      getUpdates: jest.fn(),
+      sendMessage: jest.fn().mockResolvedValue({ message_id: 55 }),
+      editMessageText: jest.fn().mockResolvedValue(undefined),
+      answerCallbackQuery: jest.fn().mockResolvedValue(undefined),
+      downloadFile: jest.fn(),
+    } as unknown as jest.Mocked<TelegramBotApiClient>;
+
+    const attachments = new TelegramAttachmentService(storageService, telegramApi);
+    const streamer = new TelegramTurnStreamer(telegramApi);
+    service = new TelegramBotService(
+      chatService as unknown as ChatService,
+      telegramApi,
+      attachments,
+      streamer,
+    );
+  });
+
+  it('blocks unauthorized chat IDs when allowlist is set', async () => {
+    await service.handleUpdate(
+      'tok',
+      {
+        update_id: 1,
+        message: {
+          message_id: 10,
+          chat: { id: 123, type: 'private' },
+          text: 'hello',
+        },
+      },
+      allowed,
+    );
+
+    expect(chatService.chat).not.toHaveBeenCalled();
+    expect(telegramApi.sendMessage).toHaveBeenCalledWith(
+      'tok',
+      123,
+      expect.stringContaining('123'),
+    );
+  });
+
+  it('routes /help and /new commands via command handler map', async () => {
+    await service.handleUpdate(
+      'tok',
+      {
+        update_id: 10,
+        message: { message_id: 1, chat: { id: 999, type: 'private' }, text: '/help' },
+      },
+      allowed,
+    );
+    expect(telegramApi.sendMessage).toHaveBeenCalledWith(
+      'tok',
+      999,
+      expect.stringContaining('/new'),
+    );
+  });
+
+  it('stores uploaded CSV via TelegramAttachmentService and delivers streamed answer', async () => {
+    telegramApi.downloadFile.mockResolvedValueOnce({
+      buffer: Buffer.from('col1,col2\n1,2'),
+      filePath: 'documents/orders.csv',
+    });
+    chatService.chat.mockResolvedValueOnce(
+      makeStream([
+        { type: EVercelStreamChunkType.DATA_REPLY, data: { text: 'Đã xử lý xong 1 dòng.' } },
+      ]),
+    );
+
+    await service.handleUpdate(
+      'tok',
+      {
+        update_id: 2,
+        message: {
+          message_id: 11,
+          chat: { id: 999, type: 'private' },
+          caption: 'Xử lý file này',
+          document: {
+            file_id: 'doc-1',
+            file_name: 'orders.csv',
+            mime_type: 'text/csv',
+          },
+        },
+      },
+      allowed,
+    );
+
+    expect(storageService.saveStream).toHaveBeenCalledWith(
+      'attachments/f1.csv',
+      expect.any(Readable),
+      'text/csv',
+    );
+    expect(chatService.chat).toHaveBeenCalledWith(
+      expect.objectContaining({
+        prompt: 'Xử lý file này',
+        files: ['http://localhost:3000/api/storage/local/attachments/f1.csv'],
+        channelType: 'telegram',
+        sessionType: 'direct',
+      }),
+    );
+    expect(telegramApi.editMessageText).toHaveBeenLastCalledWith(
+      'tok',
+      999,
+      55,
+      'Đã xử lý xong 1 dòng.',
+    );
+  });
+
+  it('sends HITL inline keyboard (< 64B callback_data) and resumes on approve click', async () => {
+    chatService.chat.mockResolvedValueOnce(
+      makeStream([
+        {
+          type: EVercelStreamChunkType.DATA_APPROVAL,
+          data: {
+            messageId: '01a25e91-4baf-740f-8c7b-01fbfd43bb09',
+            friendlySummary: 'Ghi 10 dòng vào Google Sheets?',
+          },
+        },
+      ]),
+    );
+
+    await service.handleUpdate(
+      'tok',
+      {
+        update_id: 3,
+        message: {
+          message_id: 12,
+          chat: { id: 999, type: 'private' },
+          text: 'Nạp vào sheet',
+        },
+      },
+      allowed,
+    );
+
+    const lastCall = telegramApi.editMessageText.mock.calls.at(-1);
+    const keyboard = lastCall?.[4];
+    expect(keyboard).toBeDefined();
+    const approveCb = keyboard![0][0].callback_data;
+    expect(Buffer.byteLength(approveCb, 'utf8')).toBeLessThanOrEqual(64);
+    expect(approveCb).toMatch(/^appr:[0-9a-f]+:approve$/);
+
+    chatService.approve.mockResolvedValueOnce(
+      makeStream([
+        { type: EVercelStreamChunkType.DATA_REPLY, data: { text: 'Đã ghi Sheet thành công!' } },
+      ]),
+    );
+
+    await service.handleUpdate(
+      'tok',
+      {
+        update_id: 4,
+        callback_query: {
+          id: 'cb-1',
+          from: { id: 999 },
+          message: { message_id: 55, chat: { id: 999, type: 'private' } },
+          data: approveCb,
+        },
+      },
+      allowed,
+    );
+
+    expect(chatService.approve).toHaveBeenCalledWith(
+      'sess-tg-1',
+      '01a25e91-4baf-740f-8c7b-01fbfd43bb09',
+      EApprovalAction.APPROVE,
+      undefined,
+    );
+    expect(telegramApi.editMessageText).toHaveBeenLastCalledWith(
+      'tok',
+      999,
+      55,
+      'Đã ghi Sheet thành công!',
+    );
+  });
+
+  it('rejects expired approval tokens cleanly', async () => {
+    await service.handleUpdate(
+      'tok',
+      {
+        update_id: 5,
+        callback_query: {
+          id: 'cb-expired',
+          from: { id: 999 },
+          message: { message_id: 55, chat: { id: 999, type: 'private' } },
+          data: 'appr:nonexistent:approve',
+        },
+      },
+      allowed,
+    );
+
+    expect(chatService.approve).not.toHaveBeenCalled();
+    expect(telegramApi.answerCallbackQuery).toHaveBeenCalledWith(
+      'tok',
+      'cb-expired',
+      expect.stringContaining('hết hạn'),
+    );
+  });
+});

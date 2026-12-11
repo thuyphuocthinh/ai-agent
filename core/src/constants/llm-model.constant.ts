@@ -126,3 +126,22 @@ export const LLM_MODEL_REGISTRY: Record<string, LlmModelRegistryEntry> = {
 export const EMBEDDING_MODEL_PRICING: Record<string, number> = {
   'text-embedding-3-small': 0.02,
 };
+
+// Hệ số giá cho cached input tokens (OpenAI/DeepSeek/Gemini) so với input thường.
+export const CACHED_INPUT_MULTIPLIER_BY_STRATEGY: Readonly<
+  Record<LlmStrategyId, number>
+> = {
+  gemini: 0.25,
+  openai: 0.5,
+  deepseek: 0.1,
+  anthropic: 0.1,
+};
+
+// Bảng nâng tier model khi bật Model Cascade (chỉ dùng nếu model đích đã cấu hình API key).
+export const MODEL_CASCADE_UPGRADE_MAP: Readonly<Record<string, string>> = {
+  'gemini-2.0-flash': 'gemini-2.5-flash',
+  'gemini-2.5-flash': 'gemini-2.5-pro',
+  'gpt-4.1-nano': 'gpt-4o-mini',
+  'gpt-4o-mini': 'gpt-4o',
+  'deepseek-chat': 'claude-sonnet-4-5',
+};

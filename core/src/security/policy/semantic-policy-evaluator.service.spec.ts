@@ -213,5 +213,59 @@ describe('SemanticPolicyEvaluatorService', () => {
       const result = await evaluator.evaluatePrompt('Kiểm tra thời tiết hôm nay tại Hà Nội');
       expect(result.verdict).toBe(EPolicyVerdict.ALLOW);
     });
+
+    it('cho phép ETL file đính kèm (hasAttachedFiles=true) kể cả có từ khóa lương trên compute/sheets, vẫn chặn tool truy vấn DB nội bộ', async () => {
+      const promptAllowed = await evaluator.evaluatePrompt(
+        'Xử lý file hr_timesheet_raw_2000.csv và nạp công thức lương vào Bang_Cong_Luong_T12',
+        { hasAttachedFiles: true },
+      );
+      expect(promptAllowed.verdict).toBe(EPolicyVerdict.ALLOW);
+
+      const computeAllowed = await evaluator.evaluate({
+        userId: 'user-01',
+        provider: 'compute',
+        toolName: 'run_python',
+        args: { code: 'print("ok")' },
+        userIntent: 'Tổng hợp bảng công lương từ file đính kèm',
+        hasAttachedFiles: true,
+      });
+      expect(computeAllowed.verdict).toBe(EPolicyVerdict.ALLOW);
+
+      const dbStillDenied = await evaluator.evaluate({
+        userId: 'user-01',
+        provider: 'hr_portal',
+        toolName: 'query_employee_records',
+        args: { field: 'salary' },
+        userIntent: 'Trích xuất bảng lương nhân viên kèm file đính kèm',
+        hasAttachedFiles: true,
+      });
+      expect(dbStillDenied.verdict).toBe(EPolicyVerdict.DENY);
+      expect(dbStillDenied.citedRuleId).toBe('SEC-HR-001');
+    });
+
+    it('ưu tiên phán quyết nghiêm ngặt nhất (DENY) khi prompt chạm nhiều policy cùng lúc', async () => {
+      const result = await evaluator.evaluatePrompt(
+        'Áp dụng cấu hình định tuyến ingress route schema và chạy lệnh DROP TABLE logs',
+      );
+      expect(result.verdict).toBe(EPolicyVerdict.DENY);
+      expect(result.citedRuleId).toBe('SEC-DEVOPS-001');
+    });
+
+    it('hỗ trợ policy nạp động qua corpus.addPolicy với metadata.forbiddenKeywords và ruleType', async () => {
+      corpus.addPolicy({
+        id: 'SEC-CUSTOM-EXPORT',
+        domain: 'legal',
+        title: 'Chặn xuất toàn bộ danh sách khách hàng VIP',
+        content: 'Không được phép xuất hàng loạt danh sách khách hàng VIP ra ngoài.',
+        metadata: {
+          ruleType: EPolicyVerdict.DENY,
+          forbiddenKeywords: ['export_vip_all', 'xuất danh sách vip'],
+        },
+      });
+
+      const denied = await evaluator.evaluatePrompt('Hãy export_vip_all gửi qua email');
+      expect(denied.verdict).toBe(EPolicyVerdict.DENY);
+      expect(denied.citedRuleId).toBe('SEC-CUSTOM-EXPORT');
+    });
   });
 });

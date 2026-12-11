@@ -72,6 +72,7 @@ export interface RuntimeContextOptions {
  */
 export interface ChatInputOptions {
   prompt: string;
+  userId?: string;
   sessionId?: string;
   workflowId?: string;
   imageUrl?: string;

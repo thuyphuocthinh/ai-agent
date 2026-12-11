@@ -56,6 +56,7 @@ import {
   PolicyCorpusService,
   SemanticPolicyEvaluatorService,
   EPolicyVerdict,
+  isUserAttachmentEtlAllowedForPolicy,
 } from '../../security';
 import {
   capRoundResults,
@@ -84,6 +85,7 @@ export interface SupervisorPlanRequestOptions {
   readonly channelId?: string;
   readonly workspaceId?: string;
   readonly runtimeContext?: RuntimeContextOptions;
+  readonly hasAttachedFiles?: boolean;
 }
 
 @Injectable()
@@ -234,10 +236,18 @@ export class SupervisorService {
         workspaceId,
       );
       this.logFrustrationSignal(prompt, channelId);
-      const blocked = await this.applyPolicyGuard(prompt, agents, rounds);
+      const blocked = await this.applyPolicyGuard(
+        prompt,
+        agents,
+        rounds,
+        options.hasAttachedFiles,
+      );
       if (blocked) return blocked;
 
-      const policyGuidance = await this.buildPolicyGuidance(prompt);
+      const policyGuidance = await this.buildPolicyGuidance(
+        prompt,
+        options.hasAttachedFiles,
+      );
       const runtimePrompt = buildRuntimeContextPrompt(options.runtimeContext);
 
       const fullPrompt = this.promptBuilder.buildPlanPrompt({
@@ -355,10 +365,14 @@ export class SupervisorService {
     prompt: string,
     agents: AvailableAgentDto[],
     rounds: SupervisorRoundDto[],
+    hasAttachedFiles?: boolean,
   ): Promise<SupervisorPlanDto | undefined> {
     if (this.semanticPolicyEvaluator && rounds.length === 0) {
       try {
-        const evalResult = await this.semanticPolicyEvaluator.evaluatePrompt(prompt);
+        const evalResult = await this.semanticPolicyEvaluator.evaluatePrompt(
+          prompt,
+          { hasAttachedFiles },
+        );
         if (evalResult.verdict === EPolicyVerdict.REQUIRE_APPROVAL) {
           const hasAuthorizedTool = agents.some(
             (a) => a.provider === 'k8s_ops' || a.provider === 'ingress_manager',
@@ -390,7 +404,10 @@ export class SupervisorService {
     return undefined;
   }
 
-  private async buildPolicyGuidance(prompt: string): Promise<string> {
+  private async buildPolicyGuidance(
+    prompt: string,
+    hasAttachedFiles?: boolean,
+  ): Promise<string> {
     let policyGuidance = '';
     if (this.policyCorpus) {
       try {
@@ -400,7 +417,16 @@ export class SupervisorService {
         });
 
         policyGuidance = buildSupervisorPolicyGuidance(
-          relevant.map((r) => r.chunk),
+          relevant
+            .map((r) => r.chunk)
+            .filter(
+              (chunk) =>
+                !isUserAttachmentEtlAllowedForPolicy(chunk.id, {
+                  hasAttachedFiles,
+                  toolName: 'prompt_intent',
+                  provider: 'general',
+                }),
+            ),
         );
       } catch (err) {
         this.logger.warn(`Lỗi truy xuất policy grounding ở Supervisor: ${(err as Error)?.message}`);

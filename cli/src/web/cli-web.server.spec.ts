@@ -1,5 +1,6 @@
 import { createServer, request, Server } from 'http';
 import { AddressInfo } from 'net';
+import { runInNewContext } from 'vm';
 import { CliWebServer } from './cli-web.server';
 
 const listen = (server: Server, port = 0) =>
@@ -99,7 +100,7 @@ describe('CliWebServer (AC-7)', () => {
     it('supports .csv and .xlsx uploads, drag-and-drop, loading/error banner, and payload.files in playground (AC-16)', async () => {
       const html = await (await get('/')).text();
 
-      expect(html).toContain('.csv,.xlsx');
+      expect(html).toContain('.csv,.tsv,.xls,.xlsx');
       expect(html).toContain('upload-status');
       expect(html).toContain('uploadSingleAttachment');
       expect(html).toContain('appendAttachmentBubbleNode');
@@ -122,6 +123,65 @@ describe('CliWebServer (AC-7)', () => {
       expect(res.headers.get('content-type')).toContain('text/html');
       expect(html).toContain('Kết nối tích hợp thành công');
       expect(html).toContain('window.close()');
+    });
+
+    it('renders clickable bare URLs and markdown links cleanly while blocking unsafe schemes', async () => {
+      const html = await (await get('/')).text();
+      const startMarker = 'var LF = String.fromCharCode(10);';
+      const endMarker = 'function clearStatus(bubble)';
+      const startIdx = html.indexOf(startMarker);
+      const endIdx = html.indexOf(endMarker);
+      expect(startIdx).toBeGreaterThan(-1);
+      expect(endIdx).toBeGreaterThan(startIdx);
+
+      const snippet = html.slice(startIdx, endIdx);
+      const helpers = runInNewContext(
+        `${snippet}\n;({ renderMarkdown, linkifyPlainText })`,
+        {},
+      ) as {
+        renderMarkdown: (raw: string) => string;
+        linkifyPlainText: (raw: string) => string;
+      };
+
+      const sampleReply = [
+        '3. Link cho bạn',
+        '📊 Spreadsheet Doi_Soat_Van_Don_18_So: https://docs.google.com/spreadsheets/d/1168aUu4BcUxh4jgTSPBKwHnt-7ZP429JK4NknOpddMA/edit',
+        '⚠️ File lỗi error_rows.csv: https://drive.google.com/file/d/1_XSsgAIwPJvx0VcUpmdxyz_UUJwQTFau/view?usp=drivesdk',
+        '- Mở [Báo cáo tổng hợp](https://docs.google.com/spreadsheets/d/abc/edit?a=1&b=2) hoặc [`error_rows.csv`](/oauth/google_sheets/connect?userId=1).',
+        '- Inline code giữ nguyên: `https://raw.example.com/do-not-linkify`',
+        '- Dấu câu cuối câu tách khỏi link: (https://example.com/path_(1)).',
+        '- Chặn XSS: [bad](javascript:alert(1)) <script>alert(1)</script>',
+      ].join('\n');
+
+      const rendered = helpers.renderMarkdown(sampleReply);
+      expect(rendered).toContain(
+        '<a class="md-link" href="https://docs.google.com/spreadsheets/d/1168aUu4BcUxh4jgTSPBKwHnt-7ZP429JK4NknOpddMA/edit" target="_blank" rel="noopener noreferrer">https://docs.google.com/spreadsheets/d/1168aUu4BcUxh4jgTSPBKwHnt-7ZP429JK4NknOpddMA/edit</a>',
+      );
+      expect(rendered).toContain(
+        '<a class="md-link" href="https://drive.google.com/file/d/1_XSsgAIwPJvx0VcUpmdxyz_UUJwQTFau/view?usp=drivesdk" target="_blank" rel="noopener noreferrer">https://drive.google.com/file/d/1_XSsgAIwPJvx0VcUpmdxyz_UUJwQTFau/view?usp=drivesdk</a>',
+      );
+      expect(rendered).toContain(
+        '<a class="md-link" href="https://docs.google.com/spreadsheets/d/abc/edit?a=1&amp;b=2" target="_blank" rel="noopener noreferrer">Báo cáo tổng hợp</a>',
+      );
+      expect(rendered).toContain(
+        '<a class="md-link" href="/oauth/google_sheets/connect?userId=1" target="_blank" rel="noopener noreferrer"><code class="md-inline-code">error_rows.csv</code></a>',
+      );
+      expect(rendered).toContain('<code class="md-inline-code">https://raw.example.com/do-not-linkify</code>');
+      expect(rendered).toContain(
+        '(<a class="md-link" href="https://example.com/path_(1)" target="_blank" rel="noopener noreferrer">https://example.com/path_(1)</a>).',
+      );
+      expect(rendered).not.toContain('href="javascript:');
+      expect(rendered).toContain('[bad](javascript:alert(1))');
+      expect(rendered).not.toContain('<script>');
+      expect(rendered).toContain('&lt;script&gt;');
+
+      const userHtml = helpers.linkifyPlainText(
+        'Nạp vào https://docs.google.com/spreadsheets/d/1168aUu4BcUxh4jgTSPBKwHnt-7ZP429JK4NknOpddMA/edit giúp tôi <img src=x>',
+      );
+      expect(userHtml).toContain(
+        '<a class="md-link" href="https://docs.google.com/spreadsheets/d/1168aUu4BcUxh4jgTSPBKwHnt-7ZP429JK4NknOpddMA/edit" target="_blank" rel="noopener noreferrer">https://docs.google.com/spreadsheets/d/1168aUu4BcUxh4jgTSPBKwHnt-7ZP429JK4NknOpddMA/edit</a>',
+      );
+      expect(userHtml).toContain('&lt;img src=x&gt;');
     });
   });
 

@@ -77,9 +77,17 @@ export class GeminiChatSession implements LlmChatSession {
 
     const usage = response.usageMetadata;
     if (usage) {
+      const cachedTokens =
+        (usage as { cachedContentTokenCount?: number }).cachedContentTokenCount ?? 0;
+      const inputTokens = usage.promptTokenCount ?? 0;
+      const outputTokens = usage.candidatesTokenCount ?? 0;
+      this.logger.log(
+        `sendMessage() usage model=${this.model} input=${inputTokens} cached=${cachedTokens} output=${outputTokens}`,
+      );
       attachLlmCostMetadata(this.model, {
-        inputTokens: usage.promptTokenCount ?? 0,
-        outputTokens: usage.candidatesTokenCount ?? 0,
+        inputTokens,
+        outputTokens,
+        cachedTokens,
       });
     }
 

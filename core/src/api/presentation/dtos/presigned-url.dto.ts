@@ -3,12 +3,7 @@ import { Transform } from 'class-transformer';
 import { IsIn, IsNotEmpty, IsOptional, IsPositive, IsString } from 'class-validator';
 import { ATTACHMENT_CONSTANTS } from '@agent/core/constants';
 
-export const ALLOWED_IMAGE_MIME_TYPES = [
-  'image/jpeg',
-  'image/png',
-  'image/webp',
-  'image/gif',
-] as const;
+export const ALLOWED_IMAGE_MIME_TYPES = ATTACHMENT_CONSTANTS.ALLOWED_IMAGE_MIME_TYPES;
 
 export type AllowedImageMimeType = (typeof ALLOWED_IMAGE_MIME_TYPES)[number];
 

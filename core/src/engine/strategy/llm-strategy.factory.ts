@@ -68,6 +68,15 @@ export class LlmStrategyFactory {
     throw new RpcException(ORCHESTRATION_ERROR.UNKNOWN_LLM_MODEL);
   }
 
+  canResolve(modelId: string): boolean {
+    try {
+      const { strategy } = this.resolve(modelId);
+      return strategy.isConfigured ? strategy.isConfigured() : true;
+    } catch {
+      return false;
+    }
+  }
+
   private inferStrategyId(modelId: string): LlmStrategyId | null {
     const id = modelId.toLowerCase();
     if (id.includes('deepseek')) {

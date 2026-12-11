@@ -37,6 +37,19 @@ describe('WorkflowRegistryService', () => {
       expect(hb?.tools).toContain('read_query');
       expect(hb?.tools).toContain('table_schema');
     });
+
+    it('team-announcement dùng bộ tool Slack thật của mcp_server và yêu cầu duyệt send_message', () => {
+      const ta = service.get('team-announcement');
+      expect(ta).toBeDefined();
+      expect(ta?.provider).toBe('slack');
+      expect(ta?.tools).toEqual([
+        'list_channels',
+        'search_messages',
+        'read_channel_messages',
+        'send_message',
+      ]);
+      expect(ta?.requireHumanApprovalFor).toContain('send_message');
+    });
   });
 
   describe('CRUD operations & Validation', () => {

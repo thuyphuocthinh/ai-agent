@@ -37,6 +37,8 @@ import {
   ExecutedStepDto,
 } from '../../../contracts/dtos/message-client.dto';
 import { ApprovalRequiredError } from '../../loop/errors/approval-required.error';
+import { AuthRequiredError } from '../../loop/errors/auth-required.error';
+import { AuthRequiredDelegateResult } from '../../../contracts/engine/orchestration-answer.types';
 import { ClarificationRequiredError } from '../../../contracts/engine/clarification-required.error';
 import { AgentCancellationService } from '../../cancellation/agent-cancellation.service';
 import { runCancellable } from '../../cancellation/cancellable-run.util';
@@ -285,6 +287,7 @@ export class TurnResolverRun {
             channelId: conversationId,
             workspaceId: this.data.workspaceId,
             runtimeContext: this.data.runtimeContext,
+            hasAttachedFiles: Boolean(this.data.attachedFiles?.length),
           })
         : await this.supervisor.plan(
             this.prompt,
@@ -368,7 +371,12 @@ export class TurnResolverRun {
     { done: true; answer: AnswerResult } | { done: false; replan: boolean }
   > {
     const startRealSteps = this.realStepsRun;
-    let results: Array<DelegateRoundResult | ApprovalRequiredDelegateResult | null>;
+    let results: Array<
+      | DelegateRoundResult
+      | ApprovalRequiredDelegateResult
+      | AuthRequiredDelegateResult
+      | null
+    >;
     try {
       results = await Promise.all(
         batch.map((step, idx) =>
@@ -398,6 +406,20 @@ export class TurnResolverRun {
           batch,
           results,
           approvalIdx,
+          remainingSteps,
+          startRealSteps,
+        ),
+      };
+    }
+
+    const authIdx = results.findIndex((r) => r && 'authRequired' in r);
+    if (authIdx !== -1) {
+      return {
+        done: true,
+        answer: await this.handleAuthRequiredResult(
+          batch,
+          results,
+          authIdx,
           remainingSteps,
           startRealSteps,
         ),
@@ -488,35 +510,69 @@ export class TurnResolverRun {
     );
   }
 
-  // Một bước trong batch cần duyệt: ghi các bước đứng trước nó, rồi dừng turn chờ approval.
-  private async handleApprovalResult(
+  // Ghi nhận các bước đứng trước điểm tạm dừng trong batch, cập nhật trace và trả về phần tử gây dừng.
+  private preparePauseFromBatch(
     batch: DelegationDto[],
-    results: Array<DelegateRoundResult | ApprovalRequiredDelegateResult | null>,
-    approvalIdx: number,
+    results: Array<
+      | DelegateRoundResult
+      | ApprovalRequiredDelegateResult
+      | AuthRequiredDelegateResult
+      | null
+    >,
+    pausedIdx: number,
     remainingSteps: DelegationDto[],
     startRealSteps: number,
-  ): Promise<AnswerResult> {
-    for (let i = 0; i < approvalIdx; i++) {
+  ): {
+    pausedResult: ApprovalRequiredDelegateResult | AuthRequiredDelegateResult;
+    unexecutedSteps: DelegationDto[];
+  } {
+    for (let i = 0; i < pausedIdx; i++) {
       this.recordRound(batch[i], results[i] as DelegateRoundResult | null, false);
     }
 
-    const approvalResult = results[approvalIdx] as ApprovalRequiredDelegateResult;
-    const pendingStep = batch[approvalIdx];
-    const unexecutedSteps = [...batch.slice(approvalIdx + 1), ...remainingSteps];
+    const pausedResult = results[pausedIdx] as
+      | ApprovalRequiredDelegateResult
+      | AuthRequiredDelegateResult;
+    const pendingStep = batch[pausedIdx];
+    const unexecutedSteps = [...batch.slice(pausedIdx + 1), ...remainingSteps];
 
-    this.realStepsRun = startRealSteps + approvalIdx + 1;
-    this.toolCalls.push(...approvalResult.toolCalls);
+    this.realStepsRun = startRealSteps + pausedIdx + 1;
+    this.toolCalls.push(...pausedResult.toolCalls);
     this.executionSteps.push({
       agent: pendingStep.agent,
       task: pendingStep.task,
       persona: sanitizePersona(pendingStep.persona),
-      toolCalls: approvalResult.toolCalls,
+      toolCalls: pausedResult.toolCalls,
     });
-    const preApproval = this.buildPreApprovalRound(
+    const prePauseRound = this.buildPreApprovalRound(
       pendingStep,
-      approvalResult.toolCalls,
+      pausedResult.toolCalls,
     );
-    if (preApproval) this.rounds.push(preApproval);
+    if (prePauseRound) this.rounds.push(prePauseRound);
+
+    return { pausedResult, unexecutedSteps };
+  }
+
+  // Một bước trong batch cần duyệt: ghi các bước đứng trước nó, rồi dừng turn chờ approval.
+  private async handleApprovalResult(
+    batch: DelegationDto[],
+    results: Array<
+      | DelegateRoundResult
+      | ApprovalRequiredDelegateResult
+      | AuthRequiredDelegateResult
+      | null
+    >,
+    approvalIdx: number,
+    remainingSteps: DelegationDto[],
+    startRealSteps: number,
+  ): Promise<AnswerResult> {
+    const { pausedResult, unexecutedSteps } = this.preparePauseFromBatch(
+      batch,
+      results,
+      approvalIdx,
+      remainingSteps,
+      startRealSteps,
+    );
 
     this.metrics.incrementBehaviorSignal('approval_required');
     return this.checkpointPause.pauseForApproval(
@@ -525,7 +581,41 @@ export class TurnResolverRun {
       this.rounds,
       this.toolCalls,
       this.history,
-      approvalResult,
+      pausedResult as ApprovalRequiredDelegateResult,
+      unexecutedSteps,
+    );
+  }
+
+  // Một bước trong batch gặp lỗi thiếu OAuth: đóng băng turn và gửi link liên kết provider cho user.
+  private async handleAuthRequiredResult(
+    batch: DelegationDto[],
+    results: Array<
+      | DelegateRoundResult
+      | ApprovalRequiredDelegateResult
+      | AuthRequiredDelegateResult
+      | null
+    >,
+    authIdx: number,
+    remainingSteps: DelegationDto[],
+    startRealSteps: number,
+  ): Promise<AnswerResult> {
+    const { pausedResult, unexecutedSteps } = this.preparePauseFromBatch(
+      batch,
+      results,
+      authIdx,
+      remainingSteps,
+      startRealSteps,
+    );
+    const authResult = pausedResult as AuthRequiredDelegateResult;
+
+    this.metrics.incrementBehaviorSignal('auth_required');
+    return this.checkpointPause.pauseForAuth(
+      this.data,
+      this.prompt,
+      this.rounds,
+      this.toolCalls,
+      this.history,
+      authResult.authRequired,
       unexecutedSteps,
     );
   }
@@ -749,7 +839,12 @@ export class TurnResolverRun {
     delegation: DelegationDto,
     round: number,
     remainingSteps: DelegationDto[],
-  ): Promise<DelegateRoundResult | ApprovalRequiredDelegateResult | null> {
+  ): Promise<
+    | DelegateRoundResult
+    | ApprovalRequiredDelegateResult
+    | AuthRequiredDelegateResult
+    | null
+  > {
     const { userId } = this.data;
     const { conversationId, sessionType } = resolveTurnChannel(this.data);
     const workspaceId = this.data.tenantId ?? this.data.workspaceId ?? 'default';
@@ -793,8 +888,10 @@ export class TurnResolverRun {
           channelType: sessionType,
           history: this.history,
           ...(this.contextSummary ? { contextSummary: this.contextSummary } : {}),
+          ...(this.data.attachedFiles?.length ? { hasAttachedFiles: true } : {}),
           streamKey,
           persona: delegation.persona,
+          pauseOnAuthError: process.env.MOCK_TOOLS !== 'true',
         },
         this.signal,
         this.repeatGuard,
@@ -840,7 +937,10 @@ export class TurnResolverRun {
     error: unknown,
     targetAgent: AvailableAgentDto,
     task: string,
-  ): DelegateRoundResult | ApprovalRequiredDelegateResult {
+  ):
+    | DelegateRoundResult
+    | ApprovalRequiredDelegateResult
+    | AuthRequiredDelegateResult {
     if (error instanceof TurnCancelledError) {
       // ReactLoop's own partialText chỉ là phần dở của round NÀY — gộp
       // thêm các round TRƯỚC đã xong (xem buildCancelledPartialText).
@@ -851,6 +951,13 @@ export class TurnResolverRun {
     if (error instanceof ApprovalRequiredError) {
       return {
         approvalRequired: error.pendingTool,
+        task,
+        toolCalls: error.toolCalls,
+      };
+    }
+    if (error instanceof AuthRequiredError) {
+      return {
+        authRequired: error.authRequest,
         task,
         toolCalls: error.toolCalls,
       };
