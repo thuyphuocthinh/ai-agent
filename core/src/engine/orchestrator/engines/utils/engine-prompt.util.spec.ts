@@ -7,6 +7,7 @@ import {
   buildApprovalFollowUpPrompt,
   buildApprovedToolFailureMessage,
   buildClarifiedPrompt,
+  buildLlmElicitationResumePrompt,
 } from './engine-prompt.util';
 
 // Chuỗi mong đợi được copy NGUYÊN VĂN từ single-agent.engine.ts / pipeline-chaining.engine.ts
@@ -129,6 +130,38 @@ describe('engine prompts (golden)', () => {
       expect(prompt).toContain('FINAL_SUMMARY: valid=42, errors=9');
       expect(prompt).toContain('error_rows.csv');
       expect(prompt).toContain('DH-2026-005,trùng mã đơn');
+    });
+  });
+
+  describe('buildLlmElicitationResumePrompt', () => {
+    it('TC-10: merges submittedValues with originalPrompt and preserves prior completed steps', () => {
+      const prompt = buildLlmElicitationResumePrompt({
+        originalPrompt: "Ghi dòng 'Doanh thu T12: 500tr' vào Google Sheet",
+        elicitationSpec: {
+          message: 'Cho biết bảng tính và tên tab',
+          source: 'llm_prompt',
+          fields: [
+            { name: 'spreadsheetId', label: 'ID Bảng tính', type: 'string', required: true },
+            { name: 'sheetName', label: 'Tên tab', type: 'string', required: false },
+          ],
+          submittedValues: {
+            spreadsheetId: 'sheet-xyz',
+          },
+        },
+        toolCalls: [
+          {
+            tool: 'google_sheets.list_spreadsheets',
+            status: 'success' as never,
+            resultPreview: '[]',
+          },
+        ],
+      });
+
+      expect(prompt).toContain("Ghi dòng 'Doanh thu T12: 500tr' vào Google Sheet");
+      expect(prompt).toContain('- ID Bảng tính (spreadsheetId): sheet-xyz');
+      expect(prompt).not.toContain('Tên tab (sheetName)');
+      expect(prompt).toContain('google_sheets.list_spreadsheets');
+      expect(prompt).toContain('TUYỆT ĐỐI KHÔNG tự ý chọn ngầm sang file/đối tượng khác');
     });
   });
 });

@@ -10,7 +10,10 @@ import {
   CONV_ARTIFACT_STATUS,
   EXECUTE_WRITE_QUERY_TOOL,
   HISTORY_SEARCH_TOOL_NAME,
+  NATIVE_TOOL_PROVIDER,
   SQL_SERVER_PROVIDER,
+  USER_INPUT_ELICITATION_INVALID_ARGS_MSG,
+  USER_INPUT_ELICITATION_TOOL_NAME,
 } from '@agent/core/constants';
 import { extractTextFromMcpResult } from '@agent/core/common';
 import { IStreamSink, IToolProvider, ToolContext } from '../../contracts';
@@ -24,6 +27,7 @@ import { ApprovalRequiredError } from './errors/approval-required.error';
 import { AuthRequiredError } from './errors/auth-required.error';
 import {
   ClarificationRequiredError,
+  ElicitationRequiredError,
   EToolFailureCategory,
   IClarificationCandidate,
   IArtifactTmpManager,
@@ -62,6 +66,11 @@ import { InsertAccumulator } from './guards/insert-accumulator';
 import { ToolRiskGate } from './guards/tool-risk-gate';
 import { ToolFailureReflector } from './reflection/tool-failure-reflector';
 import { tryOffloadPayloadToDisk } from './utils/tool-payload-offloader.util';
+import {
+  extractMissingElicitationSpec,
+  normalizeLlmElicitationSpec,
+  parseStructuredElicitationError,
+} from './utils/elicitation-schema.util';
 import {
   EPolicyStatus,
   EscalationRequiredError,
@@ -337,21 +346,11 @@ export class ToolCallExecutor {
       toolDescription: toolDef?.description,
     });
 
-    // 1. Preflight check: kiểm tra quyền kết nối & OAuth Scopes
-    const preflightBlock = await this.checkPreflightOrReject(
-      name,
-      provider,
-      rawName,
-      args,
-      displayName,
-      argsPreview,
-      toolCallId,
-      friendlySummary,
-    );
-    if (preflightBlock !== undefined) return preflightBlock;
+    if (rawName === USER_INPUT_ELICITATION_TOOL_NAME) {
+      return this.handleUserInputElicitationCall(args, displayName, argsPreview, toolCallId, friendlySummary);
+    }
 
-    // 1b. Chặn vòng lặp compute hoặc hành động destructive đã được user duyệt & chạy xong ở turn trước
-    const guardBlock = await this.runPreExecutionGuards(
+    const blocked = await this.checkPreflightAndPreGuards(
       name,
       provider,
       rawName,
@@ -361,7 +360,11 @@ export class ToolCallExecutor {
       toolCallId,
       friendlySummary,
     );
-    if (guardBlock !== undefined) return guardBlock;
+    if (blocked !== undefined) return blocked;
+
+    // 1c. Kiểm tra thiếu 1-3 tham số đầu vào bắt buộc (0 token LLM) trước Policy/Approval
+    const effectiveArgs = this.withDefaultTurnId(name, rawName, args);
+    this.throwIfMissingInputElicitation(toolDef, provider, rawName, effectiveArgs);
 
     // 2. Thẩm định chính sách kinh doanh (Declarative Policy Engine / Semantic RAG)
     const policyRejection = await this.applyPolicy(
@@ -387,6 +390,40 @@ export class ToolCallExecutor {
 
     return this.executeTrackedToolCall(
       name,
+      args,
+      displayName,
+      argsPreview,
+      toolCallId,
+      friendlySummary,
+    );
+  }
+
+  private async checkPreflightAndPreGuards(
+    name: string,
+    provider: string,
+    rawName: string,
+    args: Record<string, unknown>,
+    displayName: string,
+    argsPreview: string,
+    toolCallId: string,
+    friendlySummary?: string,
+  ): Promise<string | undefined> {
+    const preflightBlock = await this.checkPreflightOrReject(
+      name,
+      provider,
+      rawName,
+      args,
+      displayName,
+      argsPreview,
+      toolCallId,
+      friendlySummary,
+    );
+    if (preflightBlock !== undefined) return preflightBlock;
+
+    return this.runPreExecutionGuards(
+      name,
+      provider,
+      rawName,
       args,
       displayName,
       argsPreview,
@@ -843,6 +880,7 @@ export class ToolCallExecutor {
     if (status === 'error') {
       this.logger.warn(`tool_result ${displayName} FAILED: ${resultPreview}`);
       this.throwIfAuthRequired(name, displayName, text, args);
+      this.throwIfStructuredElicitation(name, text, args);
       text = this.formatToolFailureMessage(name, displayName, text, args);
     } else {
       this.logger.log(`tool_result ${displayName} ok: ${resultPreview}`);
@@ -996,6 +1034,62 @@ export class ToolCallExecutor {
     if (diagnostic.category !== EToolFailureCategory.AUTH_OR_PERMISSION) return;
     const { provider, rawName } = this.resolveToolCall(name);
     throw new AuthRequiredError({ provider, toolName: rawName, args }, this.toolCalls);
+  }
+
+  private throwIfMissingInputElicitation(
+    toolDef: McpToolDto | undefined,
+    provider: string,
+    rawName: string,
+    args: Record<string, unknown>,
+  ): void {
+    const spec = extractMissingElicitationSpec(toolDef, args, rawName);
+    if (!spec) return;
+    throw new ElicitationRequiredError(
+      { provider, toolName: rawName, args, spec },
+      this.toolCalls,
+    );
+  }
+
+  private async handleUserInputElicitationCall(
+    args: Record<string, unknown>,
+    displayName: string,
+    argsPreview: string,
+    toolCallId: string,
+    friendlySummary: string | undefined,
+  ): Promise<string> {
+    const llmSpec = normalizeLlmElicitationSpec(args);
+    if (!llmSpec) {
+      return this.rejectCall(
+        displayName,
+        argsPreview,
+        toolCallId,
+        friendlySummary,
+        USER_INPUT_ELICITATION_INVALID_ARGS_MSG,
+      );
+    }
+    throw new ElicitationRequiredError(
+      {
+        provider: NATIVE_TOOL_PROVIDER,
+        toolName: USER_INPUT_ELICITATION_TOOL_NAME,
+        args: {},
+        spec: llmSpec,
+      },
+      this.toolCalls,
+    );
+  }
+
+  private throwIfStructuredElicitation(
+    name: string,
+    rawErrorText: string,
+    args: Record<string, unknown>,
+  ): void {
+    const { provider, rawName } = this.resolveToolCall(name);
+    const spec = parseStructuredElicitationError(rawErrorText, rawName);
+    if (!spec) return;
+    throw new ElicitationRequiredError(
+      { provider, toolName: rawName, args, spec },
+      this.toolCalls,
+    );
   }
 
   // Tool ném exception: huỷ/hỏi-lại/auth thì ném tiếp; còn lại ghi tool_result ERROR (đã scrub PII)
@@ -1156,7 +1250,11 @@ export class ToolCallExecutor {
       toolCallId,
       friendlySummary,
     });
-    this.toolCalls.push({ tool, status, resultPreview, argsPreview });
+    const trace: ToolCallTraceDto = { tool, status, resultPreview, argsPreview };
+    if (friendlySummary) {
+      trace.friendlySummary = friendlySummary;
+    }
+    this.toolCalls.push(trace);
   }
 
   private emitStep(step: {

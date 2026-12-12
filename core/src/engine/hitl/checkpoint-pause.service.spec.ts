@@ -184,13 +184,13 @@ describe('CheckpointPauseService', () => {
       );
     });
 
-    it('attaches the pending tool (and any toolCalls already run for real) to the approval_request message', async () => {
+    it('attaches ONLY the awaiting pending tool (never duplicating prior toolCalls already saved on the turn reply)', async () => {
       const priorToolCalls = [
         { tool: 'sql_server.get_database_schema', status: 'success' as const },
       ];
       const approvalNeeded = buildApprovalNeeded({}, undefined, priorToolCalls);
 
-      await service.pauseForApproval(
+      const result = await service.pauseForApproval(
         data,
         originalPrompt,
         [],
@@ -207,13 +207,13 @@ describe('CheckpointPauseService', () => {
         channelId: data.channelId,
         content: approvalContent,
         toolCalls: [
-          ...priorToolCalls,
           {
             tool: 'sql_server.execute_write_query',
             status: 'awaiting_approval',
           },
         ],
       });
+      expect(result.toolCalls).toEqual(priorToolCalls);
     });
 
     it('does NOT block the approval flow when attaching the toolCalls trace itself fails (cosmetic only)', async () => {
@@ -791,6 +791,123 @@ describe('CheckpointPauseService', () => {
         }),
       );
       expect(result.content).toBe('');
+    });
+  });
+
+  describe('pauseForElicitation (TC-06)', () => {
+    it('creates elicitation_request message and persists ELICITATION checkpoint with elicitationSpec', async () => {
+      const spec = {
+        message: 'Vui lòng cung cấp tên sheet',
+        source: 'schema' as const,
+        fields: [{ name: 'sheetName', label: 'Tên sheet', type: 'string' as const, required: true }],
+      };
+
+      const result = await service.pauseForElicitation(
+        data,
+        originalPrompt,
+        [],
+        [],
+        [],
+        {
+          provider: 'google_sheets',
+          toolName: 'append_row',
+          args: { spreadsheetId: 's1' },
+          spec,
+        },
+        [],
+      );
+
+      expect(mockMessageClient.createMessage).toHaveBeenCalledWith({
+        channelId: data.channelId,
+        senderId: data.botUserId,
+        content: expect.objectContaining({
+          type: 'elicitation_request',
+          kind: ECheckpointKind.ELICITATION,
+          elicitationSpec: spec,
+          status: 'pending',
+        }),
+      });
+      expect(mockCheckpoint.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          replyMessageId: 'approval-msg-1',
+          kind: ECheckpointKind.ELICITATION,
+          elicitationSpec: spec,
+        }),
+      );
+      expect(result.content).toBe('');
+    });
+
+    it('TC-12: stores pendingTool=null and empty tool object in message when source is llm_prompt', async () => {
+      const spec = {
+        message: 'Bạn muốn ghi vào bảng tính nào?',
+        source: 'llm_prompt' as const,
+        fields: [
+          { name: 'spreadsheetId', label: 'Spreadsheet ID', type: 'string' as const, required: true },
+        ],
+      };
+
+      const result = await service.pauseForElicitation(
+        data,
+        originalPrompt,
+        [],
+        [],
+        [],
+        { args: {}, spec },
+        [],
+      );
+
+      expect(mockMessageClient.createMessage).toHaveBeenCalledWith({
+        channelId: data.channelId,
+        senderId: data.botUserId,
+        content: expect.objectContaining({
+          type: 'elicitation_request',
+          kind: ECheckpointKind.ELICITATION,
+          tool: {},
+          elicitationSpec: spec,
+        }),
+      });
+      expect(mockCheckpoint.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          replyMessageId: 'approval-msg-1',
+          kind: ECheckpointKind.ELICITATION,
+          pendingTool: null,
+          elicitationSpec: spec,
+        }),
+      );
+      expect(result.content).toBe('');
+    });
+
+    it('does not copy prior toolCalls onto elicitation message when source is llm_prompt (pendingTool=null)', async () => {
+      const priorToolCalls = [
+        { tool: 'google_sheets.get_spreadsheet_info', status: 'error' as const },
+        { tool: 'google_drive.list_drive_files', status: 'success' as const },
+      ];
+      const spec = {
+        message: 'Chọn lại file bảng tính',
+        source: 'llm_prompt' as const,
+        fields: [
+          {
+            name: 'spreadsheetId',
+            label: 'File bảng tính',
+            type: 'enum' as const,
+            required: true,
+            enumValues: ['sheet-a', 'sheet-b'],
+          },
+        ],
+      };
+
+      const result = await service.pauseForElicitation(
+        data,
+        originalPrompt,
+        [],
+        priorToolCalls,
+        [],
+        { args: {}, spec },
+        [],
+      );
+
+      expect(mockMessageClient.updateMessage).not.toHaveBeenCalled();
+      expect(result.toolCalls).toEqual(priorToolCalls);
     });
   });
 });

@@ -198,6 +198,104 @@ describe('PrismaMessageSink', () => {
     });
   });
 
+  describe('updateMessage — hitlOutcome (AC-11)', () => {
+    it('TC-03: patches metadata.hitlOutcome và contentPayload khi dto.content=undefined mà vẫn giữ nguyên text & isText=false', async () => {
+      mockPrisma.conversationMessage.findUnique.mockResolvedValue({
+        id: 'elicit-msg-1',
+        conversationId: 'conv-1',
+        role: MessageRole.ASSISTANT,
+        text: '{"type":"elicitation_request"}',
+        isText: false,
+        metadata: {
+          contentPayload: {
+            type: 'elicitation_request',
+            kind: 'elicitation',
+            status: 'pending',
+            elicitationSpec: {
+              message: 'Nhập ID sheet',
+              fields: [{ name: 'spreadsheetId', label: 'ID', type: 'string', required: true }],
+            },
+          },
+        },
+      });
+
+      await sink.updateMessage({
+        id: 'elicit-msg-1',
+        userId: 'bot-1',
+        channelId: 'conv-1',
+        hitlOutcome: {
+          status: 'submitted',
+          submittedValues: { spreadsheetId: 'sheet-123' },
+        },
+      });
+
+      expect(mockPrisma.conversationMessage.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 'elicit-msg-1' },
+          data: expect.objectContaining({
+            text: '{"type":"elicitation_request"}',
+            isText: false,
+            metadata: expect.objectContaining({
+              hitlOutcome: {
+                status: 'submitted',
+                submittedValues: { spreadsheetId: 'sheet-123' },
+              },
+              contentPayload: expect.objectContaining({
+                status: 'submitted',
+                elicitationSpec: expect.objectContaining({
+                  submittedValues: { spreadsheetId: 'sheet-123' },
+                }),
+              }),
+            }),
+          }),
+        }),
+      );
+    });
+
+    it('TC-04: giữ nguyên hitlOutcome & contentPayload khi finishTurn cập nhật content & steps về sau', async () => {
+      mockPrisma.conversationMessage.findUnique.mockResolvedValue({
+        id: 'elicit-msg-1',
+        conversationId: 'conv-1',
+        role: MessageRole.ASSISTANT,
+        text: '{"type":"elicitation_request"}',
+        isText: false,
+        metadata: {
+          hitlOutcome: { status: 'submitted', submittedValues: { spreadsheetId: 'sheet-123' } },
+          contentPayload: { type: 'elicitation_request', status: 'submitted' },
+        },
+      });
+
+      await sink.updateMessage({
+        id: 'elicit-msg-1',
+        userId: 'bot-1',
+        content: 'Đã ghi dòng vào Google Sheet.',
+        steps: [
+          {
+            agent: 'single_agent',
+            task: 'Thực thi trực tiếp',
+            toolCalls: [{ tool: 'google_sheets.append_row', status: EStepExecutionStatus.COMPLETED }],
+          },
+        ],
+      });
+
+      expect(mockPrisma.conversationMessage.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            text: 'Đã ghi dòng vào Google Sheet.',
+            isText: true,
+            metadata: expect.objectContaining({
+              hitlOutcome: { status: 'submitted', submittedValues: { spreadsheetId: 'sheet-123' } },
+              contentPayload: { type: 'elicitation_request', status: 'submitted' },
+              steps: expect.arrayContaining([
+                expect.objectContaining({ agent: 'single_agent' }),
+              ]),
+            }),
+          }),
+        }),
+      );
+    });
+  });
+
   describe('getRecentHistory', () => {
     it('lấy lịch sử hội thoại trước beforeMessageId và giới hạn bởi limit', async () => {
       const now = new Date();

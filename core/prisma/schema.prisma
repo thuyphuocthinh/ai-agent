@@ -130,6 +130,7 @@ enum CheckpointKind {
   APPROVAL
   CLARIFICATION
   AUTH_REQUIRED
+  ELICITATION
 }
 
 enum CheckpointStatus {
@@ -153,6 +154,7 @@ model Checkpoint {
   riskLevel               String?          @map("risk_level") @db.VarChar(50)
   clarificationQuestion   String?          @map("clarification_question") @db.Text
   clarificationCandidates Json?            @map("clarification_candidates")
+  elicitationSpec         Json?            @map("elicitation_spec")
   selectedProvider        String?          @map("selected_provider") @db.VarChar(100)
   roundsSoFar             Json             @default("[]") @map("rounds_so_far") // Snapshot các bước đã hoàn tất
   remainingSteps          Json             @default("[]") @map("remaining_steps") // Các bước còn lại để resume

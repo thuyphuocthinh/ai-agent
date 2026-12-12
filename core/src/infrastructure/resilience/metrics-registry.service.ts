@@ -64,6 +64,7 @@ export class MetricsRegistryService {
       | 'approval_required'
       | 'auth_required'
       | 'clarification_required'
+      | 'elicitation_required'
       | 'model_escalation'
       | 'parallel_fanout_completed'
       | 'decision_workflow_routed'

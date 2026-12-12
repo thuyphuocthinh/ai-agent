@@ -29,14 +29,29 @@ export class DelegationDto {
   dependsOn?: number[];
 }
 
+export interface SupervisorElicitationFieldDraft {
+  name: string;
+  label: string;
+  type: 'string' | 'number' | 'integer' | 'boolean' | 'enum';
+  required: boolean;
+  description?: string | null;
+  enumValues?: string[] | null;
+}
+
+export interface SupervisorElicitationDraft {
+  message: string;
+  fields: SupervisorElicitationFieldDraft[];
+}
+
 // Plan-and-Execute (xem accuracy.md) — thay cho SupervisorDecisionDto cũ.
 // "steps" là TOÀN BỘ các bước CÒN LẠI, đúng thứ tự — không chỉ 1 round/lần.
 export class SupervisorPlanDto {
   rationale?: string;
-  action: 'respond' | 'plan';
+  action: 'respond' | 'plan' | 'elicit';
   answer?: string;
   rememberFact?: string;
   steps?: DelegationDto[];
+  elicitation?: SupervisorElicitationDraft | null;
   ambiguousCandidates?: AvailableAgentDto[];
 }
 

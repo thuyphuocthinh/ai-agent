@@ -41,6 +41,7 @@ import { SkillMatchService } from './memory/skill/skill-match.service';
 import { ReadSkillTool } from './infrastructure/tools/native/read-skill.tool';
 import { ReadConversationArtifactTool } from './infrastructure/tools/native/read-conversation-artifact.tool';
 import { SearchConversationHistoryTool } from './infrastructure/tools/native/search-conversation-history.tool';
+import { RequestUserInputTool } from './infrastructure/tools/native/request-user-input.tool';
 import { LocalConversationArtifactStore } from './infrastructure/storage/local-conversation-artifact.store';
 import { CONVERSATION_ARTIFACT_STORE } from './contracts/storage/conversation-artifact.interface';
 import { PrismaConversationCompactionRepository } from './infrastructure/database/adapters/prisma-conversation-compaction.repository';
@@ -223,6 +224,7 @@ import { SecurityModule } from './security';
     ReadSkillTool,
     ReadConversationArtifactTool,
     SearchConversationHistoryTool,
+    RequestUserInputTool,
     PrismaTriggerClaimService,
     AgentCancellationService,
     TurnArtifactStagingService,

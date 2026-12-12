@@ -41,6 +41,8 @@ import {
   IMAGE_OCR_SERVICE,
   IImageOcrService,
   IMessageAttachment,
+  ApproveInputOptions,
+  ResolveApprovalRequestDto,
 } from '../../contracts';
 import { reduceTurnLog } from '../../contracts/streaming/turn-log-reducer';
 import { ChatHistoryTurnDto } from '../../contracts/dtos/message-client.dto';
@@ -51,8 +53,11 @@ import {
 } from '../../contracts/dtos/pagination.dto';
 import { TurnStreamFactory } from './turn-stream.factory';
 import { OrchestrationRpcExceptionFilter } from '../presentation/filters/orchestration-exception.filter';
-import { formatActionSummary } from '../../common/action-summary';
 import { IPendingApprovalDto } from '../presentation/dtos/history-response.dto';
+import {
+  normalizeApproveOptions,
+  toPendingApprovalDto,
+} from './utils/pending-approval-view.util';
 import {
   PromptInjectionGuard,
   SemanticPolicyEvaluatorService,
@@ -335,45 +340,56 @@ export class ChatService {
   }
 
   async approve(
-    sessionId: string,
-    messageId: string,
-    action: EApprovalAction,
+    input: string | ApproveInputOptions,
+    messageId?: string,
+    action?: EApprovalAction,
     selectedProvider?: string,
     authHeader?: string,
+    editedArgs?: Record<string, unknown>,
   ): Promise<TurnStream> {
-    const session = await this.sessionManager.get(sessionId);
-    if (!session) throw new ChatSessionNotFoundException(sessionId);
+    const opts = normalizeApproveOptions(
+      input,
+      messageId,
+      action,
+      selectedProvider,
+      authHeader,
+      editedArgs,
+    );
+    const session = await this.sessionManager.get(opts.sessionId);
+    if (!session) throw new ChatSessionNotFoundException(opts.sessionId);
 
-    let hasApproval = session.approvalMessageIds.has(messageId);
+    let hasApproval = session.approvalMessageIds.has(opts.messageId);
     if (!hasApproval && this.sessionManager.hasApproval) {
-      hasApproval = await this.sessionManager.hasApproval(sessionId, messageId);
+      hasApproval = await this.sessionManager.hasApproval(opts.sessionId, opts.messageId);
     }
     if (!hasApproval) {
-      const checkpoint = await this.approvals.findPendingCheckpoint?.(messageId);
+      const checkpoint = await this.approvals.findPendingCheckpoint?.(opts.messageId);
       if (
         checkpoint &&
-        (checkpoint.conversationId === sessionId ||
+        (checkpoint.conversationId === opts.sessionId ||
           checkpoint.conversationId === session.conversationId)
       ) {
         hasApproval = true;
-        session.approvalMessageIds.add(messageId);
-        await this.sessionManager.trackApproval?.(sessionId, messageId);
+        session.approvalMessageIds.add(opts.messageId);
+        await this.sessionManager.trackApproval?.(opts.sessionId, opts.messageId);
       }
     }
 
     if (!hasApproval) {
-      throw new ApprovalRequestNotFoundException(messageId);
+      throw new ApprovalRequestNotFoundException(opts.messageId);
     }
 
-    const turn = this.streamFactory.createTurn(session, messageId);
+    const turn = this.streamFactory.createTurn(session, opts.messageId);
     try {
-      await this.approvals.resolveApproval({
+      const resolvePayload: ResolveApprovalRequestDto = {
         userId: session.userId,
-        messageId,
-        action,
-        selectedProvider,
-        ...(authHeader ? { authHeader } : {}),
-      });
+        messageId: opts.messageId,
+        action: opts.action,
+        selectedProvider: opts.selectedProvider,
+      };
+      if (opts.authHeader) resolvePayload.authHeader = opts.authHeader;
+      if (opts.editedArgs !== undefined) resolvePayload.editedArgs = opts.editedArgs;
+      await this.approvals.resolveApproval(resolvePayload);
     } catch (error) {
       turn.close();
       throw this.toHttpException(error);
@@ -409,26 +425,7 @@ export class ChatService {
       }
       const checkpoint = await this.approvals.findPendingByConversationId(conversationId);
       if (!checkpoint) return null;
-      const pendingTool = (checkpoint.pendingTool as { provider?: string; name?: string; args?: Record<string, unknown> } | null) ?? undefined;
-      const isClarification = checkpoint.kind === ECheckpointKind.CLARIFICATION;
-      const friendlySummary = isClarification
-        ? (checkpoint.pendingTask || 'Cần bạn làm rõ yêu cầu để tiếp tục')
-        : (pendingTool && pendingTool.provider && pendingTool.name
-            ? formatActionSummary({
-                provider: pendingTool.provider,
-                toolName: pendingTool.name,
-                args: pendingTool.args ?? {},
-              })
-            : 'Cần bạn duyệt hành động này trước khi tiếp tục');
-
-      return {
-        messageId: checkpoint.replyMessageId,
-        tool: (checkpoint.pendingTool as unknown as Record<string, unknown>) || {},
-        preview: checkpoint.pendingTask || checkpoint.originalPrompt,
-        friendlySummary,
-        kind: checkpoint.kind,
-        candidates: checkpoint.clarificationCandidates ?? undefined,
-      };
+      return toPendingApprovalDto(checkpoint);
     } catch (err) {
       this.logger.warn(`Lỗi khi truy vấn pending checkpoint cho conversation ${conversationId}: ${(err as Error)?.message}`);
       return null;

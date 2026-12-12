@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsEnum, IsOptional, IsString, IsUUID } from 'class-validator';
+import { IsEnum, IsObject, IsOptional, IsString, IsUUID } from 'class-validator';
 import { EApprovalAction } from '@agent/core/constants';
 
 export class ApproveRequestDto {
@@ -51,4 +51,12 @@ export class ApproveRequestDto {
   @IsOptional()
   @IsString()
   customAnswer?: string;
+
+  @ApiPropertyOptional({
+    description: 'Map giá trị tham số bổ sung khi action là "elicit" hoặc "edit_and_approve"',
+    example: { recipientEmail: 'boss@company.com' },
+  })
+  @IsOptional()
+  @IsObject()
+  editedArgs?: Record<string, unknown>;
 }

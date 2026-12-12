@@ -46,7 +46,10 @@ import {
   ApprovalRequiredDelegateResult,
   buildAnswer,
 } from '../../contracts/engine/orchestration-answer.types';
-import type { PendingAuthRequest } from '../../contracts';
+import type {
+  PendingAuthRequest,
+  PendingElicitationRequest,
+} from '../../contracts';
 import { McpAuthClientService } from '../../infrastructure/tools/mcp/mcp-auth-client.service';
 import { capToolResultSize } from '../../common/text/token-budget.util';
 import { formatActionSummary } from '../../common/action-summary';
@@ -132,7 +135,6 @@ export class CheckpointPauseService {
       botUserId,
       channelId,
       approvalContent,
-      toolCalls,
       pendingTool,
     );
 
@@ -264,17 +266,6 @@ export class CheckpointPauseService {
       '⚠️ Không thể tạo yêu cầu làm rõ, vui lòng hỏi lại.',
     );
 
-    if (toolCalls && toolCalls.length > 0) {
-      await this.attachPendingToolCallTrace(
-        clarificationMessage.id,
-        botUserId ?? '',
-        channelId,
-        clarificationContent,
-        toolCalls,
-        null,
-      );
-    }
-
     this.logger.log(
       `pauseForClarification() candidates=${candidates.map((c) => c.provider).join(',')} clarificationMessageId=${clarificationMessage.id}`,
     );
@@ -347,12 +338,91 @@ export class CheckpointPauseService {
       botUserId,
       channelId,
       authContent,
-      toolCalls,
       pendingTool,
     );
 
     this.logger.log(
       `pauseForAuth() provider=${authRequest.provider} tool=${authRequest.toolName} authMessageId=${authMessage.id}`,
+    );
+    return buildAnswer('', toolCalls);
+  }
+
+  async pauseForElicitation(
+    data: IProcessAiTriggerJobData,
+    originalPrompt: string,
+    rounds: SupervisorRoundDto[],
+    toolCalls: ToolCallTraceDto[],
+    history: ChatHistoryTurnDto[],
+    elicitationRequest: PendingElicitationRequest,
+    remainingSteps: DelegationDto[],
+    engineMode?: string,
+  ): Promise<AnswerResult> {
+    const { userId, channelId } = data;
+    const botUserId = data.botUserId ?? 'agent-bot';
+    const isLlmPrompt = elicitationRequest.spec.source === 'llm_prompt';
+    let pendingTool: PendingToolCall | null = null;
+    if (!isLlmPrompt && elicitationRequest.provider && elicitationRequest.toolName) {
+      pendingTool = {
+        provider: elicitationRequest.provider,
+        name: elicitationRequest.toolName,
+        args: elicitationRequest.args,
+      };
+    }
+    let pendingTask = elicitationRequest.spec.message || 'Bổ sung thông tin từ người dùng';
+    if (pendingTool) {
+      pendingTask = `Bổ sung tham số cho ${pendingTool.provider}.${pendingTool.name}`;
+    }
+    const fieldNames = elicitationRequest.spec.fields
+      .map((f) => f.label)
+      .join(', ');
+    let friendlySummary = elicitationRequest.spec.message;
+    if (fieldNames) {
+      friendlySummary = `${elicitationRequest.spec.message}\n📝 Trường cần bổ sung: ${fieldNames}`;
+    }
+
+    const elicitationContent: Record<string, unknown> = {
+      type: EMessageContentType.ELICITATION_REQUEST,
+      kind: ECheckpointKind.ELICITATION,
+      tool: pendingTool ?? {},
+      elicitationSpec: elicitationRequest.spec,
+      status: 'pending',
+      friendlySummary,
+      triggerUserId: userId,
+    };
+    const elicitMessage = await this.messageClient.createMessage({
+      channelId,
+      senderId: botUserId,
+      content: elicitationContent,
+    });
+
+    await this.createCheckpointSafely(
+      data,
+      elicitMessage.id,
+      {
+        originalPrompt,
+        pendingTool,
+        pendingTask,
+        roundsSoFar: rounds,
+        toolCalls,
+        remainingSteps,
+        history,
+        kind: ECheckpointKind.ELICITATION,
+        clarificationQuestion: elicitationRequest.spec.message,
+        elicitationSpec: elicitationRequest.spec,
+        engineMode,
+      },
+      '⚠️ Không thể tạo yêu cầu bổ sung thông tin, vui lòng thử lại.',
+    );
+    await this.attachPendingToolCallTrace(
+      elicitMessage.id,
+      botUserId,
+      channelId,
+      elicitationContent,
+      pendingTool,
+    );
+
+    this.logger.log(
+      `pauseForElicitation() source=${elicitationRequest.spec.source} elicitMessageId=${elicitMessage.id}`,
     );
     return buildAnswer('', toolCalls);
   }
@@ -386,35 +456,30 @@ export class CheckpointPauseService {
     return `Bạn muốn dùng ${labels} cho việc: "${task}"?`;
   }
 
-  // createMessage() (message service) chưa hỗ trợ toolCalls lúc tạo — gắn
-  // thêm bằng 1 update() riêng để timeline hiện tool đang chờ duyệt giống mọi
-  // message bot khác. Lỗi ở đây chỉ mất phần hiển thị, không ảnh hưởng luồng chính.
+  // createMessage() chưa hỗ trợ toolCalls lúc tạo — chỉ gắn tool ĐANG CHỜ DUYỆT
+  // (pendingTool, chưa thực thi) lên message HITL. Các toolCalls ĐÃ chạy trước khi
+  // pause đã được trả về cùng steps trên replyMessageId của lượt vừa chạy, không
+  // copy lại sang message mới để tránh trùng lặp timeline khi F5 reload.
   private async attachPendingToolCallTrace(
     approvalMessageId: string,
     botUserId: string,
     channelId: string,
     approvalContent: Record<string, unknown>,
-    toolCalls: ToolCallTraceDto[],
     pendingTool?: PendingToolCall | null,
   ): Promise<void> {
+    if (!pendingTool) return;
     try {
-      const allCalls = [
-        ...toolCalls,
-        ...(pendingTool
-          ? [
-              {
-                tool: `${pendingTool.provider}.${pendingTool.name}`,
-                status: EStepExecutionStatus.AWAITING_APPROVAL,
-              },
-            ]
-          : []),
-      ];
       await this.messageClient.updateMessage({
         id: approvalMessageId,
         userId: botUserId,
         channelId,
         content: approvalContent,
-        toolCalls: allCalls,
+        toolCalls: [
+          {
+            tool: `${pendingTool.provider}.${pendingTool.name}`,
+            status: EStepExecutionStatus.AWAITING_APPROVAL,
+          },
+        ],
       });
     } catch (error) {
       this.logger.warn(

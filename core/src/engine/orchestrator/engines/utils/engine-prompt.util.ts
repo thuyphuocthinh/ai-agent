@@ -1,6 +1,16 @@
 // Thông báo dùng chung của các execution engine (single agent, pipeline, dynamic supervisor).
-import { EStepExecutionStatus } from '@agent/core/constants';
+import {
+  ELICITATION_FOLLOWUP_HEADER,
+  ELICITATION_FOLLOWUP_INSTRUCTIONS,
+  LLM_ELICITATION_RESUME_HEADER,
+  LLM_ELICITATION_RESUME_INSTRUCTIONS,
+  EStepExecutionStatus,
+} from '@agent/core/constants';
 import type { ToolCallTraceDto } from '../../../../contracts/dtos/react-loop.dto';
+import type {
+  ElicitationSpec,
+  PendingElicitationRequest,
+} from '../../../../contracts/engine/elicitation.types';
 
 // Số ký tự tối đa của kết quả tool đưa vào prompt tiếp tục sau khi duyệt.
 const FOLLOW_UP_RESULT_MAX_CHARS = 1500;
@@ -134,6 +144,61 @@ export function buildAuthResumedPrompt(input: {
     '[CHỈ DẪN TIẾP TỤC]:',
     '1. Không chạy lại các bước đọc/tính toán đã hoàn tất thành công ở trên nếu kết quả vẫn còn hiệu lực.',
     `2. Thực hiện tiếp thao tác với "${provider}" và hoàn tất các bước còn lại trong yêu cầu gốc (nếu là thao tác ghi rủi ro cao, hệ thống vẫn sẽ kiểm tra duyệt như bình thường).`,
+  ].join('\n');
+}
+
+// Prompt của lượt chạy tiếp sau khi user bổ sung tham số cho tool và tool đã chạy thành công.
+export function buildElicitationFollowUpPrompt(input: {
+  originalPrompt: string;
+  provider: string;
+  toolName: string;
+  resultText: string;
+  priorToolCalls?: readonly ToolCallTraceDto[];
+}): string {
+  const { originalPrompt, provider, toolName, resultText, priorToolCalls } = input;
+  const priorSection = buildPriorCompletedStepsSection(priorToolCalls);
+
+  return [
+    ELICITATION_FOLLOWUP_HEADER,
+    `- Yêu cầu gốc: "${originalPrompt}"`,
+    `- Công cụ "${provider}.${toolName}" đã nhận đủ tham số bổ sung từ người dùng và ĐÃ THỰC THI XONG.`,
+    `- Kết quả thực thi thực tế: ${resultText.slice(0, FOLLOW_UP_RESULT_MAX_CHARS)}`,
+    ...priorSection,
+    '',
+    ...ELICITATION_FOLLOWUP_INSTRUCTIONS,
+  ].join('\n');
+}
+
+// Mô tả ngắn mục tiêu tạm dừng elicitation phục vụ log điều phối.
+export function formatElicitationPauseTarget(req: PendingElicitationRequest): string {
+  if (req.provider && req.toolName) {
+    return `${req.provider}.${req.toolName}`;
+  }
+  return req.spec.source;
+}
+
+// Prompt khôi phục lượt chạy sau khi user điền Form cho trường hợp LLM tự hỏi (`source = 'llm_prompt'`).
+export function buildLlmElicitationResumePrompt(input: {
+  originalPrompt: string;
+  elicitationSpec?: ElicitationSpec | null;
+  toolCalls?: readonly ToolCallTraceDto[];
+}): string {
+  const submitted = input.elicitationSpec?.submittedValues ?? {};
+  const fieldLines: string[] = [];
+  for (const field of input.elicitationSpec?.fields ?? []) {
+    if (!(field.name in submitted)) continue;
+    fieldLines.push(`- ${field.label} (${field.name}): ${String(submitted[field.name])}`);
+  }
+  const priorSection = buildPriorCompletedStepsSection(input.toolCalls);
+
+  return [
+    input.originalPrompt,
+    '',
+    LLM_ELICITATION_RESUME_HEADER,
+    ...fieldLines,
+    ...priorSection,
+    '',
+    ...LLM_ELICITATION_RESUME_INSTRUCTIONS,
   ].join('\n');
 }
 

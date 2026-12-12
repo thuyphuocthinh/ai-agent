@@ -14,7 +14,10 @@ import {
   OrchestrationCheckpointStatus,
   PendingToolCall,
 } from '../../contracts';
-import { CheckpointResponseDto } from '../../contracts/dtos/checkpoint.dto';
+import {
+  CheckpointResponseDto,
+  ClaimCheckpointRequestDto,
+} from '../../contracts/dtos/checkpoint.dto';
 import { ResolveApprovalRequestDto } from '../../contracts/dtos/orchestration.dto';
 import {
   ETurnLogStatus,
@@ -22,6 +25,9 @@ import {
   TURN_EVENT_LOG,
 } from '../../contracts/streaming/turn-event-log.interface';
 import { TurnEventRecorderService } from '../orchestrator/turn/turn-event-recorder.service';
+import { resolveElicitClaimUpdate } from './utils/elicitation-validation.util';
+import { buildHitlOutcome } from './utils/hitl-outcome.util';
+import type { HitlOutcomeDto } from '../../contracts/dtos/message-client.dto';
 
 @Injectable()
 export class ApprovalRequestService {
@@ -59,32 +65,49 @@ export class ApprovalRequestService {
       dto.action === EApprovalAction.REJECT
         ? OrchestrationCheckpointStatus.REJECTED
         : OrchestrationCheckpointStatus.APPROVED;
-    const updatedPendingTool =
-      dto.action === EApprovalAction.EDIT_AND_APPROVE
-        ? this.validateAndApplyEditedArgs(dto, checkpoint)
-        : undefined;
-
-    const effectiveCandidateId =
-      dto.selectedCandidateId ?? dto.selectedProvider;
-
-    const { claimed } = await this.checkpoint.claim({
+    const claimPayload: ClaimCheckpointRequestDto = {
       id: checkpoint.id,
       toStatus,
-      ...(dto.action === EApprovalAction.CLARIFY && {
-        selectedProvider: effectiveCandidateId,
-      }),
-      ...(updatedPendingTool && { updatedPendingTool }),
-    });
+    };
+    if (dto.action === EApprovalAction.EDIT_AND_APPROVE) {
+      claimPayload.updatedPendingTool = this.validateAndApplyEditedArgs(dto, checkpoint);
+    } else if (dto.action === EApprovalAction.ELICIT) {
+      Object.assign(claimPayload, resolveElicitClaimUpdate(checkpoint, dto.editedArgs));
+    } else if (dto.action === EApprovalAction.CLARIFY) {
+      claimPayload.selectedProvider = dto.selectedCandidateId ?? dto.selectedProvider;
+    }
+
+    const { claimed } = await this.checkpoint.claim(claimPayload);
     if (!claimed) {
       throw new RpcException(ORCHESTRATION_ERROR.CHECKPOINT_ALREADY_RESOLVED);
     }
 
+    const hitlOutcome = buildHitlOutcome(dto, checkpoint, claimPayload);
     if (dto.action === EApprovalAction.REJECT) {
-      await this.rejectCheckpoint(checkpoint, dto.userId);
+      await this.rejectCheckpoint(checkpoint, dto.userId, hitlOutcome);
       return;
     }
 
     await this.enqueueApprovalJob(checkpoint, dto.userId, dto.authHeader);
+    await this.persistHitlOutcomeSafely(checkpoint, hitlOutcome);
+  }
+
+  private async persistHitlOutcomeSafely(
+    checkpoint: CheckpointResponseDto,
+    hitlOutcome: HitlOutcomeDto,
+  ): Promise<void> {
+    try {
+      await this.messageClient.updateMessage({
+        id: checkpoint.replyMessageId,
+        userId: checkpoint.botUserId,
+        channelId: checkpoint.channelId,
+        hitlOutcome,
+      });
+    } catch (error: unknown) {
+      this.logger.warn(
+        `persistHitlOutcomeSafely() failed for message ${checkpoint.replyMessageId}: ${(error as Error)?.message}`,
+      );
+    }
   }
 
   private async enqueueApprovalJob(
@@ -124,11 +147,17 @@ export class ApprovalRequestService {
       dto.action === EApprovalAction.CLARIFY &&
       checkpoint.kind === ECheckpointKind.CLARIFICATION &&
       Boolean(candidateId);
+    const isElicitMatch =
+      checkpoint.kind === ECheckpointKind.ELICITATION &&
+      (dto.action === EApprovalAction.ELICIT ||
+        dto.action === EApprovalAction.REJECT);
     const isStandardApprovalMatch =
       dto.action !== EApprovalAction.CLARIFY &&
+      dto.action !== EApprovalAction.ELICIT &&
       (checkpoint.kind === ECheckpointKind.APPROVAL ||
         checkpoint.kind === ECheckpointKind.AUTH_REQUIRED);
-    const kindMatchesAction = isClarifyMatch || isStandardApprovalMatch;
+    const kindMatchesAction =
+      isClarifyMatch || isElicitMatch || isStandardApprovalMatch;
     if (!kindMatchesAction) {
       throw new RpcException(ORCHESTRATION_ERROR.CHECKPOINT_ACTION_MISMATCH);
     }
@@ -183,6 +212,7 @@ export class ApprovalRequestService {
   private async rejectCheckpoint(
     checkpoint: CheckpointResponseDto,
     userId: string,
+    hitlOutcome: HitlOutcomeDto,
   ): Promise<void> {
     const { replyMessageId, botUserId, channelId, channelType } = checkpoint;
     // Từ chối cũng là 1 turn có event log: reload đúng lúc này vẫn phát lại được
@@ -200,6 +230,7 @@ export class ApprovalRequestService {
         id: replyMessageId,
         userId: botUserId,
         content: '❌ Đã huỷ theo yêu cầu.',
+        hitlOutcome,
       });
     } catch (error) {
       finalStatus = ETurnLogStatus.FAILED;

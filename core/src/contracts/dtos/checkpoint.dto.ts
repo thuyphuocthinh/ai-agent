@@ -3,6 +3,7 @@ import { ChatHistoryTurnDto } from './message-client.dto';
 import { ToolCallTraceDto } from './react-loop.dto';
 import type { RuntimeContextOptions } from '../session/chat-session.interface';
 import { ECheckpointKind, ECheckpointRiskLevel } from '@agent/core/constants';
+import type { ElicitationSpec } from '../engine/elicitation.types';
 
 /**
  * Non-secret caller turn configuration persisted across HITL pause/resume.
@@ -55,6 +56,7 @@ export class CreateCheckpointRequestDto {
   riskLevel?: ECheckpointRiskLevel | null;
   clarificationQuestion?: string | null;
   clarificationCandidates?: AmbiguousAgentCandidate[] | null;
+  elicitationSpec?: ElicitationSpec | null;
   remainingSteps?: DelegationDto[];
   engineMode?: string;
   selectedCandidateId?: string;
@@ -88,6 +90,7 @@ export class CheckpointResponseDto {
   riskLevel: ECheckpointRiskLevel | null;
   clarificationQuestion: string | null;
   clarificationCandidates: AmbiguousAgentCandidate[] | null;
+  elicitationSpec?: ElicitationSpec | null;
   selectedProvider: string | null;
   selectedCandidateId?: string | null;
   engineMode?: string;
@@ -120,6 +123,7 @@ export class ClaimCheckpointRequestDto {
   toStatus: OrchestrationCheckpointStatus;
   selectedProvider?: string;
   updatedPendingTool?: PendingToolCall | null;
+  updatedElicitationSpec?: ElicitationSpec | null;
 }
 
 export class ClaimCheckpointResponseDto {

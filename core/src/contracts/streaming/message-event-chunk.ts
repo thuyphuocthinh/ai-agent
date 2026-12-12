@@ -7,6 +7,57 @@ import {
 } from '@agent/core/constants';
 import { MessageEvent } from './message-sink.interface';
 
+type MessageCreatedChunkMapper = (
+  eventId: string,
+  content: Record<string, unknown>,
+) => UIMessageChunk;
+
+const CREATED_MESSAGE_MAPPERS: Readonly<Record<string, MessageCreatedChunkMapper>> = {
+  [EMessageContentType.APPROVAL_REQUEST]: (eventId, content) => ({
+    type: EVercelStreamChunkType.DATA_APPROVAL,
+    data: {
+      messageId: eventId,
+      tool: content.tool,
+      preview: content.preview,
+      friendlySummary: content.friendlySummary,
+    },
+  }),
+  [EMessageContentType.CLARIFICATION_REQUEST]: (eventId, content) => ({
+    type: EVercelStreamChunkType.DATA_CLARIFICATION,
+    data: {
+      messageId: eventId,
+      kind: ECheckpointKind.CLARIFICATION,
+      preview: content.question,
+      friendlySummary: content.question,
+      candidates: content.candidates,
+    },
+  }),
+  [EMessageContentType.AUTH_REQUIRED_REQUEST]: (eventId, content) => ({
+    type: EVercelStreamChunkType.DATA_APPROVAL,
+    data: {
+      messageId: eventId,
+      kind: ECheckpointKind.AUTH_REQUIRED,
+      provider: content.provider,
+      authUrl: content.authUrl,
+      missingScopes: content.missingScopes,
+      tool: content.tool,
+      preview: content.friendlySummary,
+      friendlySummary: content.friendlySummary,
+    },
+  }),
+  [EMessageContentType.ELICITATION_REQUEST]: (eventId, content) => ({
+    type: EVercelStreamChunkType.DATA_APPROVAL,
+    data: {
+      messageId: eventId,
+      kind: ECheckpointKind.ELICITATION,
+      tool: content.tool,
+      elicitationSpec: content.elicitationSpec,
+      preview: content.friendlySummary,
+      friendlySummary: content.friendlySummary,
+    },
+  }),
+};
+
 /**
  * Chuyển event message (không đi qua step của engine) thành chunk UI:
  * yêu cầu duyệt, yêu cầu làm rõ, và câu trả lời cuối của reply đang theo dõi.
@@ -21,46 +72,8 @@ export function messageEventToChunk(
   if (event.type === EMessageEventType.CREATED) {
     if (typeof event.content !== 'object') return null;
     const content = event.content as Record<string, unknown>;
-
-    if (content.type === EMessageContentType.APPROVAL_REQUEST) {
-      return {
-        type: EVercelStreamChunkType.DATA_APPROVAL,
-        data: {
-          messageId: event.id,
-          tool: content.tool,
-          preview: content.preview,
-          friendlySummary: content.friendlySummary,
-        },
-      };
-    }
-    if (content.type === EMessageContentType.CLARIFICATION_REQUEST) {
-      return {
-        type: EVercelStreamChunkType.DATA_CLARIFICATION,
-        data: {
-          messageId: event.id,
-          kind: ECheckpointKind.CLARIFICATION,
-          preview: content.question,
-          friendlySummary: content.question,
-          candidates: content.candidates,
-        },
-      };
-    }
-    if (content.type === EMessageContentType.AUTH_REQUIRED_REQUEST) {
-      return {
-        type: EVercelStreamChunkType.DATA_APPROVAL,
-        data: {
-          messageId: event.id,
-          kind: ECheckpointKind.AUTH_REQUIRED,
-          provider: content.provider,
-          authUrl: content.authUrl,
-          missingScopes: content.missingScopes,
-          tool: content.tool,
-          preview: content.friendlySummary,
-          friendlySummary: content.friendlySummary,
-        },
-      };
-    }
-    return null;
+    const mapper = CREATED_MESSAGE_MAPPERS[String(content.type ?? '')];
+    return mapper ? mapper(event.id, content) : null;
   }
 
   if (event.id === replyMessageId && typeof event.content === 'string') {

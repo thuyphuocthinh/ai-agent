@@ -94,6 +94,7 @@ describe('ApprovalRequestService', () => {
         id: 'approval-msg-1',
         userId: 'bot-1',
         content: '❌ Đã huỷ theo yêu cầu.',
+        hitlOutcome: { status: 'rejected' },
       });
       expect(mockQueueService.addJob).not.toHaveBeenCalled();
       expect(mockAgentStream.emitStep).toHaveBeenCalledWith(
@@ -192,7 +193,12 @@ describe('ApprovalRequestService', () => {
         { checkpointId: 'checkpoint-1', userId: 'user-1' },
         { attempts: 1 },
       );
-      expect(mockMessageClient.updateMessage).not.toHaveBeenCalled();
+      expect(mockMessageClient.updateMessage).toHaveBeenCalledWith({
+        id: 'approval-msg-1',
+        userId: 'bot-1',
+        channelId: 'channel-1',
+        hitlOutcome: { status: 'approved' },
+      });
     });
 
     it('approve: forwards transient authHeader into PROCESS_APPROVAL job without writing it to checkpoint', async () => {
@@ -440,6 +446,212 @@ describe('ApprovalRequestService', () => {
         { checkpointId: 'checkpoint-1', userId: 'user-1' },
         { attempts: 1 },
       );
+    });
+
+    it('TC-08: validates editedArgs, merges pendingTool, claims atomically, and enqueues PROCESS_APPROVAL for ELICIT', async () => {
+      const elicitCheckpoint = {
+        ...checkpoint,
+        kind: ECheckpointKind.ELICITATION,
+        pendingTool: {
+          provider: 'google_sheets',
+          name: 'append_row',
+          args: { spreadsheetId: 'sheet-1' },
+        },
+        elicitationSpec: {
+          message: 'Nhập tên tab',
+          source: 'schema' as const,
+          fields: [
+            { name: 'sheetName', label: 'Tên tab', type: 'string' as const, required: true },
+          ],
+        },
+      };
+      mockCheckpoint.findPendingByReplyMessageId.mockResolvedValue(elicitCheckpoint);
+
+      await service.resolveApproval({
+        userId: 'user-1',
+        messageId: 'approval-msg-1',
+        action: EApprovalAction.ELICIT,
+        editedArgs: { sheetName: 'Sales' },
+      });
+
+      expect(mockCheckpoint.claim).toHaveBeenCalledWith({
+        id: 'checkpoint-1',
+        toStatus: OrchestrationCheckpointStatus.APPROVED,
+        updatedPendingTool: {
+          provider: 'google_sheets',
+          name: 'append_row',
+          args: { spreadsheetId: 'sheet-1', sheetName: 'Sales' },
+        },
+      });
+      expect(mockQueueService.addJob).toHaveBeenCalledWith(
+        EQueueName.AI_ORCHESTRATION_QUEUE,
+        EJobName.PROCESS_APPROVAL,
+        { checkpointId: 'checkpoint-1', userId: 'user-1' },
+        { attempts: 1 },
+      );
+    });
+
+    it('TC-08: rejects action="approve" on ELICITATION checkpoint and action="elicit" on APPROVAL checkpoint', async () => {
+      mockCheckpoint.findPendingByReplyMessageId.mockResolvedValue({
+        ...checkpoint,
+        kind: ECheckpointKind.ELICITATION,
+      });
+
+      await expect(
+        service.resolveApproval({
+          userId: 'user-1',
+          messageId: 'approval-msg-1',
+          action: EApprovalAction.APPROVE,
+        }),
+      ).rejects.toThrow();
+
+      mockCheckpoint.findPendingByReplyMessageId.mockResolvedValue(checkpoint);
+
+      await expect(
+        service.resolveApproval({
+          userId: 'user-1',
+          messageId: 'approval-msg-1',
+          action: EApprovalAction.ELICIT,
+          editedArgs: { sheetName: 'Sales' },
+        }),
+      ).rejects.toThrow();
+    });
+
+    it('TC-08: claims with updatedElicitationSpec when pendingTool is null (llm_prompt)', async () => {
+      const llmCheckpoint = {
+        ...checkpoint,
+        kind: ECheckpointKind.ELICITATION,
+        pendingTool: null,
+        elicitationSpec: {
+          message: 'Cần ID Google Sheet',
+          source: 'llm_prompt' as const,
+          fields: [
+            {
+              name: 'spreadsheetId',
+              label: 'ID bảng tính',
+              type: 'string' as const,
+              required: true,
+            },
+          ],
+        },
+      };
+      mockCheckpoint.findPendingByReplyMessageId.mockResolvedValue(llmCheckpoint);
+
+      await service.resolveApproval({
+        userId: 'user-1',
+        messageId: 'approval-msg-1',
+        action: EApprovalAction.ELICIT,
+        editedArgs: { spreadsheetId: 'sheet-xyz' },
+      });
+
+      expect(mockCheckpoint.claim).toHaveBeenCalledWith({
+        id: 'checkpoint-1',
+        toStatus: OrchestrationCheckpointStatus.APPROVED,
+        updatedElicitationSpec: {
+          ...llmCheckpoint.elicitationSpec,
+          submittedValues: { spreadsheetId: 'sheet-xyz' },
+        },
+      });
+    });
+
+    it('TC-09: rejects ELICIT on pendingTool=null without calling claim on unknown key or invalid type', async () => {
+      const llmCheckpoint = {
+        ...checkpoint,
+        kind: ECheckpointKind.ELICITATION,
+        pendingTool: null,
+        elicitationSpec: {
+          message: 'Nhập số nguyên',
+          source: 'llm_prompt' as const,
+          fields: [
+            { name: 'rowCount', label: 'Số dòng', type: 'integer' as const, required: true },
+          ],
+        },
+      };
+      mockCheckpoint.findPendingByReplyMessageId.mockResolvedValue(llmCheckpoint);
+
+      await expect(
+        service.resolveApproval({
+          userId: 'user-1',
+          messageId: 'approval-msg-1',
+          action: EApprovalAction.ELICIT,
+          editedArgs: { rowCount: 3, extraInjected: 'bad' },
+        }),
+      ).rejects.toThrow();
+
+      await expect(
+        service.resolveApproval({
+          userId: 'user-1',
+          messageId: 'approval-msg-1',
+          action: EApprovalAction.ELICIT,
+          editedArgs: { rowCount: 3.14 },
+        }),
+      ).rejects.toThrow();
+
+      expect(mockCheckpoint.claim).not.toHaveBeenCalled();
+    });
+
+    it('TC-05: persists hitlOutcome="submitted" on ELICIT and hitlOutcome="approved" with selectedCandidate on CLARIFY', async () => {
+      const elicitCheckpoint = {
+        ...checkpoint,
+        kind: ECheckpointKind.ELICITATION,
+        pendingTool: null,
+        elicitationSpec: {
+          message: 'Nhập ID',
+          source: 'llm_prompt' as const,
+          fields: [{ name: 'spreadsheetId', label: 'ID', type: 'string' as const, required: true }],
+        },
+      };
+      mockCheckpoint.findPendingByReplyMessageId.mockResolvedValueOnce(elicitCheckpoint);
+
+      await service.resolveApproval({
+        userId: 'user-1',
+        messageId: 'approval-msg-1',
+        action: EApprovalAction.ELICIT,
+        editedArgs: { spreadsheetId: 'sheet-99' },
+      });
+
+      expect(mockMessageClient.updateMessage).toHaveBeenCalledWith({
+        id: 'approval-msg-1',
+        userId: 'bot-1',
+        channelId: 'channel-1',
+        hitlOutcome: { status: 'submitted', submittedValues: { spreadsheetId: 'sheet-99' } },
+      });
+
+      const clarifyCheckpoint = {
+        ...checkpoint,
+        kind: ECheckpointKind.CLARIFICATION,
+        clarificationCandidates: [{ provider: 'notion', label: 'Notion Workspace' }],
+      };
+      mockCheckpoint.findPendingByReplyMessageId.mockResolvedValueOnce(clarifyCheckpoint);
+
+      await service.resolveApproval({
+        userId: 'user-1',
+        messageId: 'approval-msg-1',
+        action: EApprovalAction.CLARIFY,
+        selectedProvider: 'notion',
+      });
+
+      expect(mockMessageClient.updateMessage).toHaveBeenLastCalledWith({
+        id: 'approval-msg-1',
+        userId: 'bot-1',
+        channelId: 'channel-1',
+        hitlOutcome: { status: 'approved', selectedCandidate: 'Notion Workspace' },
+      });
+    });
+
+    it('TC-05 (negative): does not fail resolveApproval or block job enqueue if hitlOutcome persistence throws', async () => {
+      mockCheckpoint.findPendingByReplyMessageId.mockResolvedValue(checkpoint);
+      mockMessageClient.updateMessage.mockRejectedValueOnce(new Error('transient db glitch'));
+
+      await expect(
+        service.resolveApproval({
+          userId: 'user-1',
+          messageId: 'approval-msg-1',
+          action: EApprovalAction.APPROVE,
+        }),
+      ).resolves.toBeUndefined();
+
+      expect(mockQueueService.addJob).toHaveBeenCalledTimes(1);
     });
   });
 });

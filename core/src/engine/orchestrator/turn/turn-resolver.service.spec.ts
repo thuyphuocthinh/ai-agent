@@ -21,6 +21,7 @@ import { ApprovalRequiredError } from '../../loop/errors/approval-required.error
 import { AgentCancellationService } from '../../cancellation/agent-cancellation.service';
 import { TurnCancelledError } from '../../loop/errors/turn-cancelled.error';
 import { CheckpointPauseService } from '../../hitl/checkpoint-pause.service';
+import { ElicitationRequiredError } from '../../../contracts/engine/elicitation-required.error';
 import { MetricsRegistryService } from '../../../infrastructure/resilience/metrics-registry.service';
 import { MemoryManagerService } from '../../../memory/memory-manager.service';
 
@@ -52,6 +53,7 @@ describe('TurnResolverService (Plan-and-Execute, xem accuracy.md)', () => {
   const mockCheckpointPause = {
     pauseForApproval: jest.fn(),
     pauseForClarification: jest.fn(),
+    pauseForElicitation: jest.fn(),
   };
   const mockMetrics = { incrementBehaviorSignal: jest.fn() };
   const mockMemoryManager = {
@@ -2382,6 +2384,132 @@ describe('TurnResolverService (Plan-and-Execute, xem accuracy.md)', () => {
           prompt: expect.stringContaining('[ATTACHED_FILES]\nturnId=reply-staged-1'),
         }),
       );
+    });
+
+    it('TC-10: catches ElicitationRequiredError from Supervisor batch and calls checkpointPause.pauseForElicitation', async () => {
+      const elicitError = new ElicitationRequiredError(
+        {
+          provider: 'sql_server',
+          toolName: 'append_row',
+          args: { spreadsheetId: 's1' },
+          spec: {
+            message: 'Thiếu sheetName',
+            source: 'schema',
+            fields: [{ name: 'sheetName', label: 'Sheet', type: 'string', required: true }],
+          },
+        },
+        [],
+      );
+      mockSupervisor.getAvailableAgents.mockResolvedValue(availableAgents);
+      mockMessageClient.getRecentHistory.mockResolvedValue([]);
+      mockSupervisor.plan.mockResolvedValue({
+        thought: 'plan',
+        action: 'plan',
+        steps: [{ agent: 'sql_server', task: 'Ghi dữ liệu' }],
+      });
+      mockReactLoop.run.mockRejectedValueOnce(elicitError);
+      mockCheckpointPause.pauseForElicitation.mockResolvedValueOnce({
+        content: '',
+        toolCalls: [],
+      });
+
+      await service.resolveAnswer({ ...data, prompt: 'Ghi vào sheet' }, replyMessageId);
+
+      expect(mockMetrics.incrementBehaviorSignal).toHaveBeenCalledWith('elicitation_required');
+      expect(mockCheckpointPause.pauseForElicitation).toHaveBeenCalledTimes(1);
+    });
+
+    it('TC-02: pauses for ELICITATION (source=llm_prompt, no tool) when Supervisor returns action="elicit"', async () => {
+      mockSupervisor.getAvailableAgents.mockResolvedValue(availableAgents);
+      mockMessageClient.getRecentHistory.mockResolvedValue([]);
+      mockSupervisor.plan.mockResolvedValue({
+        rationale: 'Thiếu spreadsheetId nên hỏi user qua form',
+        action: 'elicit',
+        elicitation: {
+          message: 'Bạn muốn ghi vào Google Sheet nào?',
+          fields: [
+            { name: 'spreadsheetId', label: 'ID/URL Bảng tính', type: 'string', required: true },
+          ],
+        },
+      });
+      mockCheckpointPause.pauseForElicitation.mockResolvedValueOnce({
+        content: '',
+        toolCalls: [],
+      });
+
+      const result = await service.resolveAnswer(
+        { ...data, prompt: "Ghi dòng 'Doanh thu T12: 500tr' vào Google Sheet" },
+        replyMessageId,
+      );
+
+      expect(mockMetrics.incrementBehaviorSignal).toHaveBeenCalledWith('elicitation_required');
+      expect(mockCheckpointPause.pauseForElicitation).toHaveBeenCalledWith(
+        expect.anything(),
+        "Ghi dòng 'Doanh thu T12: 500tr' vào Google Sheet",
+        [],
+        [],
+        expect.any(Array),
+        {
+          args: {},
+          spec: {
+            message: 'Bạn muốn ghi vào Google Sheet nào?',
+            source: 'llm_prompt',
+            fields: [
+              { name: 'spreadsheetId', label: 'ID/URL Bảng tính', type: 'string', required: true },
+            ],
+          },
+        },
+        [],
+      );
+      expect(result.content).toBe('');
+    });
+
+    it('TC-03: falls back to polite text answer when Supervisor action="elicit" has malformed elicitation payload', async () => {
+      mockSupervisor.getAvailableAgents.mockResolvedValue(availableAgents);
+      mockMessageClient.getRecentHistory.mockResolvedValue([]);
+      mockSupervisor.plan.mockResolvedValue({
+        rationale: 'Thiếu thông tin',
+        action: 'elicit',
+        answer: 'Bạn cho mình xin ID bảng tính nhé.',
+        elicitation: { message: '', fields: [] },
+      });
+
+      const result = await service.resolveAnswer(
+        { ...data, prompt: 'Ghi vào Google Sheet' },
+        replyMessageId,
+      );
+
+      expect(mockCheckpointPause.pauseForElicitation).not.toHaveBeenCalled();
+      expect(result.content).toBe('Bạn cho mình xin ID bảng tính nhé.');
+    });
+
+    it('TC-04: caps Supervisor elicitation fields at 3 before calling pauseForElicitation', async () => {
+      mockSupervisor.getAvailableAgents.mockResolvedValue(availableAgents);
+      mockMessageClient.getRecentHistory.mockResolvedValue([]);
+      mockSupervisor.plan.mockResolvedValue({
+        rationale: 'Cần nhiều tham số',
+        action: 'elicit',
+        elicitation: {
+          message: 'Nhập thông tin',
+          fields: [
+            { name: 'f1', label: 'F1', type: 'string' },
+            { name: 'f2', label: 'F2', type: 'string' },
+            { name: 'f3', label: 'F3', type: 'string' },
+            { name: 'f4', label: 'F4', type: 'string' },
+          ],
+        },
+      });
+      mockCheckpointPause.pauseForElicitation.mockResolvedValueOnce({
+        content: '',
+        toolCalls: [],
+      });
+
+      await service.resolveAnswer({ ...data, prompt: 'Tạo sheet' }, replyMessageId);
+
+      const req = mockCheckpointPause.pauseForElicitation.mock.calls[0][5] as {
+        spec: { fields: Array<{ name: string }> };
+      };
+      expect(req.spec.fields.map((f) => f.name)).toEqual(['f1', 'f2', 'f3']);
     });
   });
 });

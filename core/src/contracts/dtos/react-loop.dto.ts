@@ -77,6 +77,9 @@ export class ToolCallTraceDto {
   // câu SQL của execute_*_query) — chỉ để HIỂN THỊ/COPY cho user xem, không
   // dùng lại ở đâu trong pipeline (khác resultPreview không feed ngược LLM).
   argsPreview?: string;
+  // Mô tả hành động thân thiện tiếng Việt (từ friendlySummary của TOOL_CALL/TOOL_RESULT)
+  // để lịch sử sau F5 reload hiển thị đồng nhất với stream live.
+  friendlySummary?: string;
 }
 
 export class ReflectionTraceDto {

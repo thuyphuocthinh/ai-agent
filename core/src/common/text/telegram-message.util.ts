@@ -1,13 +1,125 @@
 import { randomBytes } from 'crypto';
 import { EApprovalAction, ECheckpointKind } from '@agent/core/constants';
 import type {
+  ElicitationFieldSpec,
+  ElicitationFieldType,
+  ElicitationSpec,
+} from '../../contracts/engine/elicitation.types';
+import type {
+  ElicitationParseResult,
   TelegramApprovalPromptView,
   TelegramCallbackResolution,
+  TelegramElicitationStepOutcome,
   TelegramInlineKeyboardButton,
   TelegramPendingApproval,
   TelegramStagedAttachments,
   TelegramStreamApprovalPayload,
 } from '../../contracts/channels/telegram.interface';
+
+const MAX_INLINE_ENUM_BUTTONS = 5;
+const BOOLEAN_TRUE_INPUTS = new Set(['true', '1', 'yes', 'có']);
+const BOOLEAN_FALSE_INPUTS = new Set(['false', '0', 'no', 'không']);
+
+function parseNumericInput(trimmed: string, integerOnly: boolean): ElicitationParseResult {
+  const num = Number(trimmed);
+  if (!Number.isFinite(num)) {
+    return { ok: false, error: 'Giá trị phải là một số hợp lệ.' };
+  }
+  if (integerOnly && !Number.isInteger(num)) {
+    return { ok: false, error: 'Giá trị phải là số nguyên.' };
+  }
+  return { ok: true, value: num };
+}
+
+const TELEGRAM_FIELD_PARSERS: Readonly<
+  Record<ElicitationFieldType, (field: ElicitationFieldSpec, trimmed: string) => ElicitationParseResult>
+> = {
+  boolean: (_field, trimmed) => {
+    const lower = trimmed.toLowerCase();
+    if (BOOLEAN_TRUE_INPUTS.has(lower)) return { ok: true, value: true };
+    if (BOOLEAN_FALSE_INPUTS.has(lower)) return { ok: true, value: false };
+    return { ok: false, error: 'Vui lòng trả lời "có" hoặc "không" (true/false).' };
+  },
+  number: (_field, trimmed) => parseNumericInput(trimmed, false),
+  integer: (_field, trimmed) => parseNumericInput(trimmed, true),
+  enum: (field, trimmed) => {
+    if (field.enumValues && !field.enumValues.includes(trimmed)) {
+      return {
+        ok: false,
+        error: `Vui lòng chọn một trong các giá trị: ${field.enumValues.join(', ')}.`,
+      };
+    }
+    return { ok: true, value: trimmed };
+  },
+  string: (_field, trimmed) => ({ ok: true, value: trimmed }),
+};
+
+export function isSingleInlineEnumElicitation(spec?: ElicitationSpec): boolean {
+  if (!spec || spec.fields.length !== 1) return false;
+  const field = spec.fields[0];
+  const count = field.enumValues?.length ?? 0;
+  return field.type === 'enum' && count > 0 && count <= MAX_INLINE_ENUM_BUTTONS;
+}
+
+export function buildTelegramElicitationStepPrompt(
+  spec: ElicitationSpec,
+  fieldIndex: number,
+): string {
+  const field = spec.fields[fieldIndex];
+  if (!field) return '';
+  const total = spec.fields.length;
+  const stepPrefix = total > 1 ? `(${fieldIndex + 1}/${total}) ` : '';
+  let line = `✏️ ${stepPrefix}Nhập ${field.label}`;
+  if (field.description) line = `${line} (${field.description})`;
+  if (field.enumValues && field.enumValues.length > 0) {
+    line = `${line} [${field.enumValues.join(' / ')}]`;
+  }
+  return `${line}:`;
+}
+
+export function parseTelegramElicitationInput(
+  field: ElicitationFieldSpec,
+  rawText: string,
+): ElicitationParseResult {
+  const trimmed = rawText.trim();
+  if (!trimmed && field.required) {
+    return { ok: false, error: 'Giá trị không được để trống.' };
+  }
+  return TELEGRAM_FIELD_PARSERS[field.type](field, trimmed);
+}
+
+export function advanceTelegramElicitationStep(
+  spec: ElicitationSpec,
+  fieldIndex: number,
+  existingArgs: Record<string, unknown>,
+  rawText: string,
+): TelegramElicitationStepOutcome {
+  const currentField = spec.fields[fieldIndex];
+  if (!currentField) {
+    return { status: 'completed', collectedArgs: existingArgs };
+  }
+  const parsed = parseTelegramElicitationInput(currentField, rawText);
+  if (!parsed.ok) {
+    return {
+      status: 'invalid',
+      replyText: `⚠️ ${parsed.error}\n${buildTelegramElicitationStepPrompt(spec, fieldIndex)}`,
+    };
+  }
+  const collectedArgs: Record<string, unknown> = {
+    ...existingArgs,
+    [currentField.name]: parsed.value,
+  };
+  const nextIndex = fieldIndex + 1;
+  if (nextIndex < spec.fields.length) {
+    return {
+      status: 'next',
+      nextIndex,
+      replyText: buildTelegramElicitationStepPrompt(spec, nextIndex),
+      collectedArgs,
+    };
+  }
+  return { status: 'completed', collectedArgs };
+}
 
 export const TELEGRAM_MAX_MESSAGE_CHARS = 3900;
 const TELEGRAM_TRUNCATE_SUFFIX = '\n...(tiếp tục)';
@@ -82,6 +194,86 @@ export function resolveTelegramPrompt(
   return '';
 }
 
+type PromptViewInput = {
+  approval: TelegramStreamApprovalPayload;
+  token: string;
+  summary: string;
+  targetMessageId: string;
+  candidates: Array<{ id?: string; provider?: string; label?: string }>;
+};
+
+function buildElicitationPromptView(ctx: PromptViewInput): TelegramApprovalPromptView {
+  const spec = ctx.approval.elicitationSpec;
+  if (spec && isSingleInlineEnumElicitation(spec)) {
+    const options = spec.fields[0].enumValues ?? [];
+    const keyboard: TelegramInlineKeyboardButton[][] = options.map((opt, idx) => [
+      { text: opt, callback_data: `elicit:${ctx.token}:${idx}` },
+    ]);
+    keyboard.push([{ text: '❌ Hủy', callback_data: `appr:${ctx.token}:reject` }]);
+    return {
+      header: '📝 Cần bổ sung lựa chọn:',
+      summary: ctx.summary,
+      keyboard,
+      targetMessageId: ctx.targetMessageId,
+      candidates: ctx.candidates,
+    };
+  }
+
+  let summary = ctx.summary;
+  if (spec && spec.fields.length > 0) {
+    summary = `${ctx.summary}\n\n${buildTelegramElicitationStepPrompt(spec, 0)}`;
+  } else if (spec?.url && !ctx.summary.includes(spec.url)) {
+    summary = `${ctx.summary}\n\n🔗 Liên kết: ${spec.url}`;
+  }
+  return {
+    header: '📝 Cần bạn bổ sung thông tin:',
+    summary,
+    keyboard: [[{ text: '❌ Hủy', callback_data: `appr:${ctx.token}:reject` }]],
+    targetMessageId: ctx.targetMessageId,
+    candidates: ctx.candidates,
+  };
+}
+
+const PROMPT_VIEW_BUILDERS: Readonly<
+  Record<string, (ctx: PromptViewInput) => TelegramApprovalPromptView | null>
+> = {
+  [ECheckpointKind.CLARIFICATION]: (ctx) => {
+    if (ctx.candidates.length === 0) return null;
+    return {
+      header: '❓ Cần bạn chọn phương án:',
+      summary: ctx.summary,
+      keyboard: ctx.candidates.slice(0, MAX_INLINE_ENUM_BUTTONS).map((candidate, idx) => [
+        {
+          text: candidate.label || candidate.provider || candidate.id || `Phương án ${idx + 1}`,
+          callback_data: `clar:${ctx.token}:${idx}`,
+        },
+      ]),
+      targetMessageId: ctx.targetMessageId,
+      candidates: ctx.candidates,
+    };
+  },
+  [ECheckpointKind.AUTH_REQUIRED]: (ctx) => {
+    const authUrl = ctx.approval.authUrl;
+    let summary = ctx.summary;
+    if (authUrl && !ctx.summary.includes(authUrl)) {
+      summary = `${ctx.summary}\n\n🔗 Liên kết OAuth2: ${authUrl}`;
+    }
+    return {
+      header: '🔐 Cần liên kết tài khoản OAuth2:',
+      summary,
+      keyboard: [
+        [
+          { text: '▶️ Đã kết nối xong — Tiếp tục', callback_data: `appr:${ctx.token}:approve` },
+          { text: '❌ Hủy', callback_data: `appr:${ctx.token}:reject` },
+        ],
+      ],
+      targetMessageId: ctx.targetMessageId,
+      candidates: ctx.candidates,
+    };
+  },
+  [ECheckpointKind.ELICITATION]: buildElicitationPromptView,
+};
+
 /**
  * Dựng nội dung hiển thị + Inline Keyboard (< 64B callback_data) cho prompt HITL/Clarification.
  */
@@ -97,51 +289,10 @@ export function buildTelegramApprovalPromptView(
     approval.preview ??
     `Thao tác ${approval.toolName ?? approval.tool ?? ''} cần xác nhận.`;
 
-  if (approval.kind === ECheckpointKind.CLARIFICATION && candidates.length > 0) {
-    return {
-      token,
-      view: {
-        header: '❓ Cần bạn chọn phương án:',
-        summary,
-        keyboard: candidates.slice(0, 5).map((candidate, idx) => [
-          {
-            text:
-              candidate.label ||
-              candidate.provider ||
-              candidate.id ||
-              `Phương án ${idx + 1}`,
-            callback_data: `clar:${token}:${idx}`,
-          },
-        ]),
-        targetMessageId,
-        candidates,
-      },
-    };
-  }
-
-  if (approval.kind === ECheckpointKind.AUTH_REQUIRED) {
-    const authSummary =
-      approval.authUrl && !summary.includes(approval.authUrl)
-        ? `${summary}\n\n🔗 Liên kết OAuth2: ${approval.authUrl}`
-        : summary;
-    return {
-      token,
-      view: {
-        header: '🔐 Cần liên kết tài khoản OAuth2:',
-        summary: authSummary,
-        keyboard: [
-          [
-            {
-              text: '▶️ Đã kết nối xong — Tiếp tục',
-              callback_data: `appr:${token}:approve`,
-            },
-            { text: '❌ Hủy', callback_data: `appr:${token}:reject` },
-          ],
-        ],
-        targetMessageId,
-        candidates,
-      },
-    };
+  const builder = approval.kind ? PROMPT_VIEW_BUILDERS[approval.kind] : undefined;
+  const customView = builder?.({ approval, token, summary, targetMessageId, candidates });
+  if (customView) {
+    return { token, view: customView };
   }
 
   return {
@@ -203,6 +354,16 @@ export const TELEGRAM_CALLBACK_RESOLVERS: Readonly<
       action: EApprovalAction.CLARIFY,
       selectedCandidateId: candidate.id ?? candidate.provider,
       decisionLabel: `✅ Đã chọn: ${label}. Đang tiếp tục...`,
+    };
+  },
+  elicit: (pending, arg) => {
+    const field = pending.elicitationSpec?.fields[0];
+    const choice = field?.enumValues?.[Number(arg)];
+    if (!field || choice === undefined) return null;
+    return {
+      action: EApprovalAction.ELICIT,
+      editedArgs: { [field.name]: choice },
+      decisionLabel: `✅ Đã chọn ${field.label}: ${choice}. Đang tiếp tục...`,
     };
   },
 };

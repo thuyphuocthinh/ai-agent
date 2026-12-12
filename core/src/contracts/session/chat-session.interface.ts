@@ -1,3 +1,5 @@
+import type { EApprovalAction } from '@agent/core/constants';
+
 export const CHAT_SESSION_MANAGER = Symbol('CHAT_SESSION_MANAGER');
 
 export enum EConversationState {
@@ -86,4 +88,16 @@ export interface ChatInputOptions {
   runtimeContext?: RuntimeContextOptions;
   model?: string;
   enableCriticReflection?: boolean;
+}
+
+/**
+ * Tùy chọn đầu vào cho thao tác phê duyệt / bổ sung thông tin (HITL / Elicitation).
+ */
+export interface ApproveInputOptions {
+  sessionId: string;
+  messageId: string;
+  action: EApprovalAction;
+  selectedProvider?: string;
+  authHeader?: string;
+  editedArgs?: Record<string, unknown>;
 }

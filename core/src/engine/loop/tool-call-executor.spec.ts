@@ -2,8 +2,11 @@ import { Logger } from '@nestjs/common';
 import {
   CONV_ARTIFACT_READ_TOOL_NAME,
   CONV_ARTIFACT_STATUS,
+  NATIVE_TOOL_PROVIDER,
   ORCHESTRATION_CONSTANTS,
   EStepExecutionStatus,
+  USER_INPUT_ELICITATION_INVALID_ARGS_MSG,
+  USER_INPUT_ELICITATION_TOOL_NAME,
 } from '@agent/core/constants';
 import { IConversationArtifactStore } from '../../contracts/storage/conversation-artifact.interface';
 import { ToolCallExecutor } from './tool-call-executor';
@@ -14,6 +17,7 @@ import { ApprovalRequiredError } from './errors/approval-required.error';
 import { AuthRequiredError } from './errors/auth-required.error';
 import { RunReactLoopRequestDto } from '../../contracts/dtos/react-loop.dto';
 import { McpToolDto } from '../../contracts/dtos/mcp.dto';
+import { ElicitationRequiredError } from '../../contracts/engine/elicitation-required.error';
 
 // @agent/core/common barrel transitively kéo theo "nanoid" (ESM-only) qua
 // string.util.ts — jest không transform được, mock thẳng theo đúng convention
@@ -849,6 +853,135 @@ describe('ToolCallExecutor', () => {
       await expect(
         executor.run([{ name: 'get_sheet_structure', args: { spreadsheetId: 's1' } }]),
       ).rejects.toThrow(AuthRequiredError);
+    });
+
+    it('TC-03: throws ElicitationRequiredError before calling MCP when 1-3 primitive required args are missing', async () => {
+      const { executor } = createExecutor({
+        dto: { ...baseDto, provider: 'google_sheets' },
+        mcpTools: [
+          {
+            name: 'append_row',
+            description: 'Append row',
+            inputSchema: {
+              type: 'object',
+              required: ['spreadsheetId', 'sheetName'],
+              properties: {
+                spreadsheetId: { type: 'string' },
+                sheetName: { type: 'string', description: 'Tab đích' },
+              },
+            },
+          },
+        ],
+      });
+
+      let caught: unknown;
+      try {
+        await executor.run([
+          { name: 'append_row', args: { spreadsheetId: 'sheet-1' } },
+        ]);
+      } catch (err) {
+        caught = err;
+      }
+
+      expect(caught).toBeInstanceOf(ElicitationRequiredError);
+      const elicitErr = caught as ElicitationRequiredError;
+      expect(elicitErr.elicitationRequest.spec.fields.map((f) => f.name)).toEqual([
+        'sheetName',
+      ]);
+      expect(mockMcpClient.callTool).not.toHaveBeenCalled();
+    });
+
+    it('TC-04: converts structured ELICITATION_REQUIRED tool error JSON into ElicitationRequiredError', async () => {
+      mockMcpClient.callTool.mockReset();
+      mockMcpClient.callTool.mockResolvedValueOnce({
+        isError: true,
+        content: [
+          {
+            type: 'text',
+            text: JSON.stringify({
+              code: 'ELICITATION_REQUIRED',
+              message: 'Chọn tab đích',
+              fields: [{ name: 'sheetName', type: 'string', required: true }],
+            }),
+          },
+        ],
+      });
+      const { executor } = createExecutor({
+        dto: { ...baseDto, provider: 'google_sheets' },
+        mcpTools: [{ name: 'append_row', description: 'Append row', inputSchema: {} }],
+      });
+
+      await expect(
+        executor.run([{ name: 'append_row', args: { spreadsheetId: 'sheet-1' } }]),
+      ).rejects.toThrow(ElicitationRequiredError);
+    });
+
+    it('TC-05: intercepts request_user_input before preflight/MCP and throws ElicitationRequiredError (source=llm_prompt)', async () => {
+      const checkPreflight = jest.fn();
+      const { executor } = createExecutor({
+        dto: { ...baseDto, provider: 'google_sheets' },
+        riskGate: { checkPreflight },
+      });
+
+      let caught: unknown;
+      try {
+        await executor.run([
+          {
+            name: USER_INPUT_ELICITATION_TOOL_NAME,
+            args: {
+              message: 'Chọn bảng tính để ghi',
+              fields: [
+                { name: 'spreadsheetId', label: 'Spreadsheet ID', type: 'string', required: true },
+              ],
+            },
+          },
+        ]);
+      } catch (err) {
+        caught = err;
+      }
+
+      expect(caught).toBeInstanceOf(ElicitationRequiredError);
+      const err = caught as ElicitationRequiredError;
+      expect(err.elicitationRequest.spec.source).toBe('llm_prompt');
+      expect(err.elicitationRequest.provider).toBe(NATIVE_TOOL_PROVIDER);
+      expect(err.elicitationRequest.toolName).toBe(USER_INPUT_ELICITATION_TOOL_NAME);
+      expect(checkPreflight).not.toHaveBeenCalled();
+      expect(mockMcpClient.callTool).not.toHaveBeenCalled();
+    });
+
+    it('TC-06: returns invalid-args tool error message to LLM when request_user_input args are malformed', async () => {
+      const { executor } = createExecutor({
+        dto: { ...baseDto, provider: 'google_sheets' },
+      });
+
+      const outcome = await executor.run([
+        {
+          name: USER_INPUT_ELICITATION_TOOL_NAME,
+          args: { message: '', fields: [] },
+        },
+      ]);
+
+      expect(outcome[0].content).toContain(USER_INPUT_ELICITATION_INVALID_ARGS_MSG);
+      expect(mockMcpClient.callTool).not.toHaveBeenCalled();
+    });
+
+    it('TC-06 (AC-14): records friendlySummary in ToolCallTraceDto for known tools', async () => {
+      const { executor } = createExecutor({
+        dto: { ...baseDto, provider: 'sql_server' },
+        mcpTools: [{ name: 'get_database_schema', description: 'Schema', inputSchema: {} }],
+      });
+
+      await executor.run([{ name: 'get_database_schema', args: {} }]);
+
+      const traces = executor.getToolCalls();
+      expect(traces).toHaveLength(1);
+      expect(traces[0]).toEqual(
+        expect.objectContaining({
+          tool: 'sql_server.get_database_schema',
+          friendlySummary: 'Tra cứu cấu trúc cơ sở dữ liệu',
+          status: EStepExecutionStatus.SUCCESS,
+        }),
+      );
     });
   });
 });

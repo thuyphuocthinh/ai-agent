@@ -1,6 +1,6 @@
 import { Readable } from 'stream';
 import type { UIMessageChunk } from 'ai';
-import { EApprovalAction, EVercelStreamChunkType } from '@agent/core/constants';
+import { EApprovalAction, ECheckpointKind, EVercelStreamChunkType } from '@agent/core/constants';
 import type { IStorageService, TurnStream } from '../../contracts';
 import type { TelegramBotApiClient } from '../../infrastructure/channels/telegram/telegram-bot-api.client';
 import type { ChatService } from './chat.service';
@@ -209,10 +209,11 @@ describe('TelegramBotService', () => {
     );
 
     expect(chatService.approve).toHaveBeenCalledWith(
-      'sess-tg-1',
-      '01a25e91-4baf-740f-8c7b-01fbfd43bb09',
-      EApprovalAction.APPROVE,
-      undefined,
+      expect.objectContaining({
+        sessionId: 'sess-tg-1',
+        messageId: '01a25e91-4baf-740f-8c7b-01fbfd43bb09',
+        action: EApprovalAction.APPROVE,
+      }),
     );
     expect(telegramApi.editMessageText).toHaveBeenLastCalledWith(
       'tok',
@@ -242,6 +243,165 @@ describe('TelegramBotService', () => {
       'tok',
       'cb-expired',
       expect.stringContaining('hết hạn'),
+    );
+  });
+
+  it('TC-12: handles single-enum inline elicitation callback cleanly', async () => {
+    chatService.chat.mockResolvedValueOnce(
+      makeStream([
+        {
+          type: EVercelStreamChunkType.DATA_APPROVAL,
+          data: {
+            messageId: 'elicit-enum-1',
+            kind: ECheckpointKind.ELICITATION,
+            elicitationSpec: {
+              message: 'Chọn chế độ ghi?',
+              source: 'schema',
+              fields: [
+                {
+                  name: 'mode',
+                  label: 'Chế độ',
+                  type: 'enum',
+                  required: true,
+                  enumValues: ['append', 'overwrite'],
+                },
+              ],
+            },
+          },
+        },
+      ]),
+    );
+
+    await service.handleUpdate(
+      'tok',
+      {
+        update_id: 10,
+        message: { message_id: 20, chat: { id: 999, type: 'private' }, text: 'Ghi sheet' },
+      },
+      allowed,
+    );
+
+    const keyboard = telegramApi.editMessageText.mock.calls.at(-1)?.[4];
+    expect(keyboard).toBeDefined();
+    const elicitCb = keyboard![0][0].callback_data;
+    expect(elicitCb).toMatch(/^elicit:[0-9a-f]+:0$/);
+
+    chatService.approve.mockResolvedValueOnce(
+      makeStream([{ type: EVercelStreamChunkType.DATA_REPLY, data: { text: 'Xong!' } }]),
+    );
+
+    await service.handleUpdate(
+      'tok',
+      {
+        update_id: 11,
+        callback_query: {
+          id: 'cb-elicit-1',
+          from: { id: 999 },
+          message: { message_id: 55, chat: { id: 999, type: 'private' } },
+          data: elicitCb,
+        },
+      },
+      allowed,
+    );
+
+    expect(chatService.approve).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sessionId: 'sess-tg-1',
+        messageId: 'elicit-enum-1',
+        action: EApprovalAction.ELICIT,
+        editedArgs: { mode: 'append' },
+      }),
+    );
+  });
+
+  it('TC-12: collects multi-field elicitation sequentially via text messages and resets active state on /new', async () => {
+    chatService.chat.mockResolvedValueOnce(
+      makeStream([
+        {
+          type: EVercelStreamChunkType.DATA_APPROVAL,
+          data: {
+            messageId: 'elicit-seq-1',
+            kind: ECheckpointKind.ELICITATION,
+            elicitationSpec: {
+              message: 'Nhập tham số ghi sheet',
+              source: 'schema',
+              fields: [
+                { name: 'sheetName', label: 'Tên sheet', type: 'string', required: true },
+                { name: 'rowCount', label: 'Số dòng', type: 'integer', required: true },
+              ],
+            },
+          },
+        },
+      ]),
+    );
+
+    await service.handleUpdate(
+      'tok',
+      { update_id: 12, message: { message_id: 30, chat: { id: 999, type: 'private' }, text: 'Ghi' } },
+      allowed,
+    );
+
+    await service.handleUpdate(
+      'tok',
+      { update_id: 13, message: { message_id: 31, chat: { id: 999, type: 'private' }, text: 'Orders' } },
+      allowed,
+    );
+    expect(chatService.approve).not.toHaveBeenCalled();
+
+    chatService.approve.mockResolvedValueOnce(
+      makeStream([{ type: EVercelStreamChunkType.DATA_REPLY, data: { text: 'Đã ghi!' } }]),
+    );
+    await service.handleUpdate(
+      'tok',
+      { update_id: 14, message: { message_id: 32, chat: { id: 999, type: 'private' }, text: '25' } },
+      allowed,
+    );
+
+    expect(chatService.approve).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: EApprovalAction.ELICIT,
+        editedArgs: { sheetName: 'Orders', rowCount: 25 },
+      }),
+    );
+
+    chatService.chat.mockResolvedValueOnce(
+      makeStream([
+        {
+          type: EVercelStreamChunkType.DATA_APPROVAL,
+          data: {
+            messageId: 'elicit-seq-2',
+            kind: ECheckpointKind.ELICITATION,
+            elicitationSpec: {
+              message: 'Nhập lại tên tab',
+              source: 'schema',
+              fields: [{ name: 'sheetName', label: 'Tên sheet', type: 'string', required: true }],
+            },
+          },
+        },
+      ]),
+    );
+    await service.handleUpdate(
+      'tok',
+      { update_id: 15, message: { message_id: 33, chat: { id: 999, type: 'private' }, text: 'Ghi mới' } },
+      allowed,
+    );
+    await service.handleUpdate(
+      'tok',
+      { update_id: 16, message: { message_id: 34, chat: { id: 999, type: 'private' }, text: '/new' } },
+      allowed,
+    );
+    chatService.chat.mockResolvedValueOnce(
+      makeStream([{ type: EVercelStreamChunkType.DATA_REPLY, data: { text: 'Phiên mới' } }]),
+    );
+    await service.handleUpdate(
+      'tok',
+      { update_id: 17, message: { message_id: 35, chat: { id: 999, type: 'private' }, text: 'Xin chào' } },
+      allowed,
+    );
+
+    expect(chatService.approve).toHaveBeenCalledTimes(1);
+    expect(chatService.chat).toHaveBeenLastCalledWith(
+      expect.objectContaining({ prompt: 'Xin chào' }),
     );
   });
 });

@@ -6,7 +6,7 @@ import {
 } from '@nestjs/common';
 import { readUIMessageStream } from 'ai';
 import type { UIMessage, UIMessageChunk } from 'ai';
-import { EMessageRole, ORCHESTRATION_ERROR } from '@agent/core/constants';
+import { EApprovalAction, ECheckpointKind, EMessageRole, ORCHESTRATION_ERROR } from '@agent/core/constants';
 import { EJobName, EQueueName, IQueueDispatcher } from '@agent/core/infrastructure/queue';
 import {
   AgentStreamContext,
@@ -1174,6 +1174,59 @@ describe('ChatService', () => {
                 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
             },
           ],
+        }),
+      );
+    });
+  });
+
+  describe('elicitation approval & F5 reload (TC-11)', () => {
+    it('forwards editedArgs via ApproveInputOptions and attaches elicitationSpec on pending check', async () => {
+      const localApprovals = {
+        resolveApproval: jest.fn().mockResolvedValue(undefined),
+        findPendingCheckpoint: jest.fn().mockResolvedValue({
+          id: 'cp-e1',
+          replyMessageId: 'msg-elicit-1',
+          conversationId: 'conv-e1',
+        }),
+        findPendingByConversationId: jest.fn().mockResolvedValue({
+          id: 'cp-e1',
+          replyMessageId: 'msg-elicit-1',
+          kind: ECheckpointKind.ELICITATION,
+          pendingTool: { provider: 'google_sheets', name: 'append_row', args: {} },
+          elicitationSpec: {
+            message: 'Nhập tên tab',
+            source: 'schema',
+            fields: [{ name: 'sheetName', label: 'Tab', type: 'string', required: true }],
+          },
+        }),
+      };
+      const localSessions = new ChatSessionManager();
+      const localFactory = new TurnStreamFactory(agentStream, messages, cancellation as never);
+      const localService = new ChatService(
+        localSessions,
+        localFactory,
+        queueDispatcher,
+        messages,
+        localApprovals as never,
+      );
+      const session = await localSessions.getOrCreate('conv-e1');
+
+      const pending = await localService.getPendingApproval(session.conversationId);
+      expect(pending?.kind).toBe(ECheckpointKind.ELICITATION);
+      expect(pending?.elicitationSpec?.fields[0].name).toBe('sheetName');
+
+      await localService.approve({
+        sessionId: session.id,
+        messageId: 'msg-elicit-1',
+        action: EApprovalAction.ELICIT,
+        editedArgs: { sheetName: 'Orders' },
+      });
+
+      expect(localApprovals.resolveApproval).toHaveBeenCalledWith(
+        expect.objectContaining({
+          messageId: 'msg-elicit-1',
+          action: EApprovalAction.ELICIT,
+          editedArgs: { sheetName: 'Orders' },
         }),
       );
     });

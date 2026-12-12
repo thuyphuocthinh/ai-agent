@@ -80,3 +80,65 @@ describe('Supervisor plan rationale', () => {
     expect(strict.properties.rationale.type).toBe('string');
   });
 });
+
+describe('Supervisor llm_prompt elicitation schema (AC-8)', () => {
+  it.each([
+    ['SUPERVISOR_PLAN_SCHEMA', SUPERVISOR_PLAN_SCHEMA],
+    ['SUPERVISOR_PLAN_SCHEMA_NO_ANSWER', SUPERVISOR_PLAN_SCHEMA_NO_ANSWER],
+  ])('%s includes action="elicit" and optional elicitation spec', (_name, schema) => {
+    expect(schema.properties.action.enum).toContain('elicit');
+    expect(schema.properties.elicitation).toBeDefined();
+    expect(schema.properties.elicitation.required).toEqual(['message', 'fields']);
+    expect(schema.properties.elicitation.properties.fields.items.required).toEqual([
+      'name',
+      'label',
+      'type',
+      'required',
+    ]);
+  });
+
+  it('TC-01: keeps Supervisor elicitation schema valid under OpenAI strict mode', () => {
+    const strict = toOpenAiStrictSchema(SUPERVISOR_PLAN_SCHEMA) as {
+      required: string[];
+      properties: {
+        elicitation: {
+          type: string[];
+          additionalProperties: boolean;
+          required: string[];
+          properties: {
+            fields: {
+              items: {
+                additionalProperties: boolean;
+                required: string[];
+                properties: {
+                  required: { type: string };
+                  description: { type: string[] };
+                  enumValues: { type: string[] };
+                };
+              };
+            };
+          };
+        };
+      };
+    };
+
+    const elicit = strict.properties.elicitation;
+    const item = elicit.properties.fields.items;
+    expect(strict.required).toContain('elicitation');
+    expect(elicit.type).toEqual(['object', 'null']);
+    expect(elicit.additionalProperties).toBe(false);
+    expect(elicit.required).toEqual(['message', 'fields']);
+    expect(item.additionalProperties).toBe(false);
+    expect(item.required).toEqual([
+      'name',
+      'label',
+      'type',
+      'required',
+      'description',
+      'enumValues',
+    ]);
+    expect(item.properties.required.type).toBe('boolean');
+    expect(item.properties.description.type).toEqual(['string', 'null']);
+    expect(item.properties.enumValues.type).toEqual(['array', 'null']);
+  });
+});

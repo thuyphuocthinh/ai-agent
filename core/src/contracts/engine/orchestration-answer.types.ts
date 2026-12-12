@@ -3,6 +3,7 @@ import { PersonaDto, SupervisorRoundDto } from '../dtos/supervisor.dto';
 import { ExecutedStepDto, TurnRoutingDto } from '../dtos/message-client.dto';
 import { PendingToolCall } from '../dtos/checkpoint.dto';
 import type { PendingAuthRequest } from './auth-required.types';
+import type { PendingElicitationRequest } from './elicitation.types';
 
 // Object content (approval_request) đi qua createMessage() riêng, không qua đây.
 export interface AnswerResult {
@@ -29,6 +30,12 @@ export interface ApprovalRequiredDelegateResult {
 
 export interface AuthRequiredDelegateResult {
   authRequired: PendingAuthRequest;
+  task: string;
+  toolCalls: ToolCallTraceDto[];
+}
+
+export interface ElicitationRequiredDelegateResult {
+  elicitationRequired: PendingElicitationRequest;
   task: string;
   toolCalls: ToolCallTraceDto[];
 }

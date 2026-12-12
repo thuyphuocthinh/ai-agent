@@ -422,6 +422,21 @@ export const PLAYGROUND_HTML = /* html */ `<!doctype html>
   .btn-reject:hover { background: var(--surface); color: var(--text); }
   .btn-approve:disabled, .btn-reject:disabled { opacity: 0.4; cursor: default; }
   .approval-status { font-size: 11px; font-family: var(--font-mono); color: var(--text-muted); margin-top: 4px; }
+  .elicit-form { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; }
+  .elicit-field { display: flex; flex-direction: column; gap: 4px; }
+  .elicit-label { font-size: 12px; font-weight: 500; color: var(--text); }
+  .elicit-input {
+    background: var(--surface);
+    color: var(--text);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 6px 10px;
+    font-size: 12px;
+    font-family: inherit;
+  }
+  .elicit-input:disabled { opacity: 0.5; cursor: not-allowed; }
+  .elicit-checkbox-row { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text); }
+  .elicit-error { font-size: 12px; color: #f87171; }
 
   /* Clarification HITL Card */
   .clarification-card {
@@ -493,6 +508,29 @@ export const PLAYGROUND_HTML = /* html */ `<!doctype html>
   .btn-candidate-desc {
     font-size: 10px;
     opacity: 0.75;
+  }
+  .btn-candidate.selected {
+    border-color: var(--accent, #6366f1);
+    opacity: 0.9;
+  }
+  .hitl-outcome-badge {
+    display: inline-block;
+    margin-top: 6px;
+    font-size: 11px;
+    font-family: var(--font-mono);
+    padding: 2px 8px;
+    border-radius: 4px;
+    border: 1px solid var(--line);
+    color: var(--text-muted);
+  }
+  .hitl-outcome-badge.submitted,
+  .hitl-outcome-badge.approved {
+    color: var(--ok);
+    border-color: var(--ok);
+  }
+  .hitl-outcome-badge.rejected {
+    color: var(--err);
+    border-color: var(--err);
   }
 
   /* Final Answer Section (Tôn lên trang trọng, không bị che) */
@@ -1327,6 +1365,15 @@ export const PLAYGROUND_HTML = /* html */ `<!doctype html>
   var TURN_STATUS = {
     ACTIVE: 'active',
   };
+  var SINGLE_AGENT_PERSONA = {
+    role: 'Multi-Provider Single Agent',
+    goal: 'Thực thi trực tiếp trong 1 phiên hội thoại đa công cụ'
+  };
+  var HITL_STATUS_LABELS = {
+    submitted: 'Đã gửi bổ sung',
+    approved: 'Đã duyệt',
+    rejected: 'Đã huỷ'
+  };
 
   var log = document.getElementById('log');
   var promptBox = document.getElementById('prompt');
@@ -2086,8 +2133,8 @@ export const PLAYGROUND_HTML = /* html */ `<!doctype html>
       left.appendChild(badge);
 
       var titles = el('div', 'agent-titles');
-      titles.appendChild(el('div', 'agent-role', 'Multi-Provider Single Agent'));
-      titles.appendChild(el('div', 'agent-goal', 'Thực thi trực tiếp trong 1 phiên hội thoại đa công cụ'));
+      titles.appendChild(el('div', 'agent-role', SINGLE_AGENT_PERSONA.role));
+      titles.appendChild(el('div', 'agent-goal', SINGLE_AGENT_PERSONA.goal));
       left.appendChild(titles);
       header.appendChild(left);
 
@@ -2175,6 +2222,21 @@ export const PLAYGROUND_HTML = /* html */ `<!doctype html>
     ensureReplyEl(bubble);
     bubble.replyEl.innerHTML = renderMarkdown(bubble.reply);
     scroll();
+  }
+
+  function buildToolSummaryHtml(toolName, friendlySummary, fallbackTag) {
+    var name = toolName || '';
+    var dotIdx = name.indexOf('.');
+    var provider = dotIdx !== -1 ? name.slice(0, dotIdx) : '';
+    var providerBadge = provider ? '<span class="tool-provider-badge">' + escapeHtml(provider) + '</span>' : '';
+    var titleText = friendlySummary || name;
+    var tagText = friendlySummary ? name : (fallbackTag || name);
+    return (
+      '<svg class="chevron" viewBox="0 0 24 24" width="13" height="13" stroke="currentColor" stroke-width="2" fill="none"><polyline points="9 18 15 12 9 6"></polyline></svg>' +
+      providerBadge +
+      '<span class="tool-title">' + escapeHtml(titleText) + '</span>' +
+      '<span class="tool-name-tag">' + escapeHtml(tagText) + '</span>'
+    );
   }
 
   function render(bubble, chunk) {
@@ -2335,12 +2397,9 @@ export const PLAYGROUND_HTML = /* html */ `<!doctype html>
       case CHUNK_TYPES.TOOL_INPUT: {
         clearStatus(bubble);
         var d = el('details', 'tool');
-        var summaryText = chunk.title || (chunk.toolMetadata && chunk.toolMetadata.friendlySummary) || chunk.toolName;
+        var summaryText = chunk.title || (chunk.toolMetadata && chunk.toolMetadata.friendlySummary) || '';
         var sum = el('summary', 'tool-summary');
-        var dotIdx = (chunk.toolName || '').indexOf('.');
-        var provider = dotIdx !== -1 ? chunk.toolName.slice(0, dotIdx) : '';
-        var providerBadge = provider ? '<span class="tool-provider-badge">' + escapeHtml(provider) + '</span>' : '';
-        sum.innerHTML = '<svg class="chevron" viewBox="0 0 24 24" width="13" height="13" stroke="currentColor" stroke-width="2" fill="none"><polyline points="9 18 15 12 9 6"></polyline></svg>' + providerBadge + '<span class="tool-title">' + escapeHtml(summaryText) + '</span><span class="tool-name-tag">' + escapeHtml(chunk.toolName) + '</span>';
+        sum.innerHTML = buildToolSummaryHtml(chunk.toolName, summaryText, chunk.toolName);
         d.appendChild(sum);
 
         var body = el('div', 'tool-body');
@@ -2388,7 +2447,8 @@ export const PLAYGROUND_HTML = /* html */ `<!doctype html>
         if (replyText && (
           replyText.indexOf('⏸️') === 0 ||
           replyText.indexOf('Cần bạn duyệt') !== -1 ||
-          replyText.indexOf('Cần bạn làm rõ') !== -1
+          replyText.indexOf('Cần bạn làm rõ') !== -1 ||
+          replyText.indexOf('Cần bạn bổ sung') !== -1
         )) {
           bubble.hasApproval = true;
           bubble.reply = null;
@@ -2487,7 +2547,196 @@ export const PLAYGROUND_HTML = /* html */ `<!doctype html>
     }
   }
 
+  function createElicitFieldRow(field, value, disabled) {
+    var row = el('div', 'elicit-field');
+    var labelText = (field.label || field.name) + (field.required ? ' *' : '');
+    if (field.type === 'boolean') {
+      var checkRow = el('label', 'elicit-checkbox-row');
+      var chk = document.createElement('input');
+      chk.type = 'checkbox';
+      chk.checked = value !== undefined ? Boolean(value) : Boolean(field.defaultValue);
+      chk.disabled = Boolean(disabled);
+      checkRow.appendChild(chk);
+      checkRow.appendChild(document.createTextNode(labelText));
+      row.appendChild(checkRow);
+      return { row: row, input: chk };
+    }
+
+    row.appendChild(el('label', 'elicit-label', labelText));
+    if (field.type === 'enum' && Array.isArray(field.enumValues) && field.enumValues.length > 0) {
+      var sel = document.createElement('select');
+      sel.className = 'elicit-input';
+      sel.disabled = Boolean(disabled);
+      var emptyOpt = document.createElement('option');
+      emptyOpt.value = '';
+      emptyOpt.textContent = '-- Chọn --';
+      sel.appendChild(emptyOpt);
+      var hasPrefill = value !== undefined && value !== null && String(value) !== '';
+      var matchedPrefill = false;
+      field.enumValues.forEach(function (optVal) {
+        var opt = document.createElement('option');
+        opt.value = optVal;
+        opt.textContent = optVal;
+        if (hasPrefill && String(value) === String(optVal)) matchedPrefill = true;
+        sel.appendChild(opt);
+      });
+      if (hasPrefill && !matchedPrefill) {
+        var customOpt = document.createElement('option');
+        customOpt.value = String(value);
+        customOpt.textContent = String(value);
+        sel.appendChild(customOpt);
+      }
+      if (hasPrefill) sel.value = String(value);
+      row.appendChild(sel);
+      return { row: row, input: sel };
+    }
+
+    var inp = document.createElement('input');
+    inp.className = 'elicit-input';
+    inp.type = (field.type === 'number' || field.type === 'integer') ? 'number' : 'text';
+    inp.disabled = Boolean(disabled);
+    if (field.description) inp.placeholder = field.description;
+    if (value !== undefined && value !== null) {
+      inp.value = String(value);
+    } else if (field.defaultValue !== undefined) {
+      inp.value = String(field.defaultValue);
+    }
+    row.appendChild(inp);
+    return { row: row, input: inp };
+  }
+
+  function renderElicitation(bubble, data, targetContainer) {
+    clearStatus(bubble);
+    if (progressWrap) progressWrap.style.display = 'none';
+    if (data.messageId && bubble.box.querySelector('.approval[data-msg-id="' + data.messageId + '"]')) {
+      return;
+    }
+
+    var spec = data.elicitationSpec || {};
+    var fields = Array.isArray(spec.fields) ? spec.fields.slice(0, 3) : [];
+    var box = el('div', 'approval');
+    if (data.messageId) box.setAttribute('data-msg-id', data.messageId);
+
+    if (bubble.currentAgentHeader && bubble.currentAgentHeader.statusTag) {
+      bubble.currentAgentHeader.statusTag.textContent = 'Cần bổ sung thông tin';
+      bubble.currentAgentHeader.statusTag.classList.add('waiting');
+    }
+
+    var header = el('div', 'approval-header');
+    var title = spec.message || data.friendlySummary || 'Cần bổ sung tham số để tiếp tục';
+    header.appendChild(el('div', 'approval-title', title));
+    header.appendChild(el('span', 'approval-badge', 'Elicitation'));
+    box.appendChild(header);
+
+    var formWrap = el('div', 'elicit-form');
+    var inputsByName = {};
+    fields.forEach(function (field) {
+      var built = createElicitFieldRow(field, undefined, false);
+      inputsByName[field.name] = { field: field, el: built.input };
+      formWrap.appendChild(built.row);
+    });
+    box.appendChild(formWrap);
+
+    var errorEl = el('div', 'elicit-error', '');
+    errorEl.style.display = 'none';
+    box.appendChild(errorEl);
+
+    var statusLine = el('div', 'approval-status', '');
+    statusLine.style.display = 'none';
+    box.appendChild(statusLine);
+
+    var actions = el('div', 'approval-actions');
+    var submitBtn = el('button', 'btn-approve', 'Gửi bổ sung');
+    var cancelBtn = el('button', 'btn-reject', 'Hủy');
+
+    function setFormDisabled(disabled) {
+      submitBtn.disabled = disabled;
+      cancelBtn.disabled = disabled;
+      Object.keys(inputsByName).forEach(function (k) {
+        inputsByName[k].el.disabled = disabled;
+      });
+    }
+
+    submitBtn.onclick = async function () {
+      errorEl.style.display = 'none';
+      var editedArgs = {};
+      var missingLabel = null;
+      fields.forEach(function (field) {
+        var entry = inputsByName[field.name];
+        if (!entry) return;
+        if (field.type === 'boolean') {
+          editedArgs[field.name] = Boolean(entry.el.checked);
+          return;
+        }
+        var rawVal = entry.el.value.trim();
+        if (field.required && !rawVal) {
+          if (!missingLabel) missingLabel = field.label || field.name;
+          return;
+        }
+        if (rawVal) {
+          if (field.type === 'number' || field.type === 'integer') {
+            editedArgs[field.name] = Number(rawVal);
+          } else {
+            editedArgs[field.name] = rawVal;
+          }
+        }
+      });
+
+      if (missingLabel) {
+        errorEl.textContent = 'Vui lòng nhập trường bắt buộc: ' + missingLabel;
+        errorEl.style.display = 'block';
+        return;
+      }
+
+      setFormDisabled(true);
+      statusLine.textContent = 'Đang gửi thông tin và tiếp tục...';
+      statusLine.style.display = 'block';
+      bubble.hasApproval = false;
+      var ok = await run('/api/approve', {
+        sessionId: sessionId,
+        messageId: data.messageId,
+        action: 'elicit',
+        editedArgs: editedArgs
+      }, bubble);
+      if (ok) {
+        statusLine.textContent = HITL_STATUS_LABELS.submitted;
+        statusLine.style.display = 'block';
+        return;
+      }
+      setFormDisabled(false);
+      statusLine.style.display = 'none';
+      errorEl.textContent = 'Không thể gửi bổ sung. Vui lòng kiểm tra lại và thử lại.';
+      errorEl.style.display = 'block';
+    };
+
+    cancelBtn.onclick = function () {
+      setFormDisabled(true);
+      statusLine.textContent = 'Đã hủy';
+      statusLine.style.display = 'block';
+      bubble.hasApproval = false;
+      run('/api/approve', {
+        sessionId: sessionId,
+        messageId: data.messageId,
+        action: 'reject'
+      }, bubble);
+    };
+
+    actions.appendChild(submitBtn);
+    actions.appendChild(cancelBtn);
+    box.appendChild(actions);
+
+    if (targetContainer) {
+      targetContainer.appendChild(box);
+    } else {
+      bubble.box.appendChild(box);
+    }
+  }
+
   function renderApproval(bubble, data, targetContainer) {
+    if (data.kind === 'elicitation') {
+      renderElicitation(bubble, data, targetContainer);
+      return;
+    }
     if (data.kind === 'clarification' || (data.candidates && data.candidates.length > 0)) {
       renderClarification(bubble, data, targetContainer);
       return;
@@ -2647,10 +2896,12 @@ export const PLAYGROUND_HTML = /* html */ `<!doctype html>
       var response = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
       updateSessionFromHeader(response);
       var isOk = await handleStreamResponseError(response, bubble);
-      if (!isOk) return;
+      if (!isOk) return false;
       await readSseStream(response, bubble);
+      return true;
     } catch (error) {
       handleStreamError(error, bubble);
+      return false;
     } finally {
       setBusy(false);
       scroll();
@@ -2872,13 +3123,12 @@ export const PLAYGROUND_HTML = /* html */ `<!doctype html>
   function createHistoryToolElement(tc) {
     var isError = tc.status === 'error' || tc.status === 'failed';
     var isRunning = tc.status === 'running';
-    var statusClass = isError ? 'error' : (isRunning ? '' : 'done');
+    var statusClass = 'done';
+    if (isRunning) statusClass = '';
+    else if (isError) statusClass = 'error';
     var d = el('details', 'tool ' + statusClass);
     var sum = el('summary', 'tool-summary');
-    var dotIdx = (tc.tool || '').indexOf('.');
-    var provider = dotIdx !== -1 ? tc.tool.slice(0, dotIdx) : '';
-    var providerBadge = provider ? '<span class="tool-provider-badge">' + escapeHtml(provider) + '</span>' : '';
-    sum.innerHTML = '<svg class="chevron" viewBox="0 0 24 24" width="13" height="13" stroke="currentColor" stroke-width="2" fill="none"><polyline points="9 18 15 12 9 6"></polyline></svg>' + providerBadge + '<span class="tool-title">' + escapeHtml(tc.tool) + '</span><span class="tool-name-tag">' + escapeHtml(tc.status || 'success') + '</span>';
+    sum.innerHTML = buildToolSummaryHtml(tc.tool, tc.friendlySummary, tc.status || 'success');
     d.appendChild(sum);
 
     var b = el('div', 'tool-body');
@@ -2889,8 +3139,9 @@ export const PLAYGROUND_HTML = /* html */ `<!doctype html>
       b.appendChild(tech);
     }
     var out = el('div', 'tool-output');
-    var outPre = el('pre', 'code-box', tc.resultPreview ? pretty(tc.resultPreview) : (isRunning ? 'running...' : ''));
-    out.appendChild(outPre);
+    var outText = isRunning ? 'running...' : '';
+    if (tc.resultPreview) outText = pretty(tc.resultPreview);
+    out.appendChild(el('pre', 'code-box', outText));
     b.appendChild(out);
     d.appendChild(b);
     return d;
@@ -2898,6 +3149,19 @@ export const PLAYGROUND_HTML = /* html */ `<!doctype html>
 
   function groupToolsByProvider(toolCalls, personas) {
     if (!Array.isArray(toolCalls) || toolCalls.length === 0) return [];
+    var personaList = Array.isArray(personas) ? personas.slice() : [];
+    if (personaList.length <= 1) {
+      var p0 = personaList[0];
+      var singleRole = (p0 && p0.role) || SINGLE_AGENT_PERSONA.role;
+      var singleGoal = (p0 && p0.goal) || SINGLE_AGENT_PERSONA.goal;
+      return [{
+        agent: 'single_agent',
+        task: singleGoal,
+        persona: { role: singleRole, goal: singleGoal },
+        toolCalls: toolCalls
+      }];
+    }
+
     var providerMap = {};
     var providerOrder = [];
     toolCalls.forEach(function (tc) {
@@ -2910,30 +3174,217 @@ export const PLAYGROUND_HTML = /* html */ `<!doctype html>
       providerMap[provider].push(tc);
     });
 
-    var personaList = Array.isArray(personas) ? personas.slice() : [];
-    if (personaList.length > 1) {
-      return providerOrder.map(function (prov, idx) {
-        var p = personaList[idx] || null;
-        var friendlyRole = p && p.role ? p.role : (prov.charAt(0).toUpperCase() + prov.slice(1).replace(/_/g, ' ') + ' Agent');
-        var friendlyGoal = p && p.goal ? p.goal : ('Xử lý các tác vụ liên quan đến ' + prov);
-        return {
-          agent: prov,
-          task: friendlyGoal,
-          persona: { role: friendlyRole, goal: friendlyGoal },
-          toolCalls: providerMap[prov]
-        };
+    return providerOrder.map(function (prov, idx) {
+      var p = personaList[idx] || null;
+      var defaultRole = prov.charAt(0).toUpperCase() + prov.slice(1).replace(/_/g, ' ') + ' Agent';
+      var friendlyRole = (p && p.role) || defaultRole;
+      var friendlyGoal = (p && p.goal) || ('Xử lý các tác vụ liên quan đến ' + prov);
+      return {
+        agent: prov,
+        task: friendlyGoal,
+        persona: { role: friendlyRole, goal: friendlyGoal },
+        toolCalls: providerMap[prov]
+      };
+    });
+  }
+
+  function resolveHitlKind(payload) {
+    if (!payload) return null;
+    if (payload.kind === 'elicitation' || payload.type === 'elicitation_request') return 'elicitation';
+    if (payload.kind === 'clarification' || payload.type === 'clarification_request') return 'clarification';
+    if (payload.kind === 'auth_required' || payload.type === 'auth_required_request') return 'auth_required';
+    if (payload.kind === 'approval' || payload.type === 'approval_request') return 'approval';
+    return null;
+  }
+
+  function extractHitlRecord(meta) {
+    if (!meta || !meta.hitlOutcome) return null;
+    var payload = meta.contentPayload || meta;
+    var kind = resolveHitlKind(payload);
+    if (!kind) return null;
+    return {
+      kind: kind,
+      payload: payload,
+      outcome: meta.hitlOutcome
+    };
+  }
+
+  function createHitlOutcomeBadge(status, labelOverride) {
+    var safeStatus = HITL_STATUS_LABELS[status] ? status : 'approved';
+    var text = labelOverride || HITL_STATUS_LABELS[safeStatus];
+    return el('span', 'hitl-outcome-badge ' + safeStatus, text);
+  }
+
+  function createReadOnlyElicitationCard(record) {
+    var payload = record.payload;
+    var outcome = record.outcome;
+    var spec = payload.elicitationSpec || {};
+    var submittedValues = outcome.submittedValues || spec.submittedValues || {};
+    var fields = Array.isArray(spec.fields) ? spec.fields.slice(0, 3) : [];
+
+    var box = el('div', 'approval hitl-readonly');
+    var header = el('div', 'approval-header');
+    var title = spec.message || payload.friendlySummary || 'Cần bổ sung tham số để tiếp tục';
+    header.appendChild(el('div', 'approval-title', title));
+    header.appendChild(el('span', 'approval-badge', 'Elicitation'));
+    box.appendChild(header);
+
+    var formWrap = el('div', 'elicit-form');
+    fields.forEach(function (field) {
+      var val = Object.prototype.hasOwnProperty.call(submittedValues, field.name) ? submittedValues[field.name] : undefined;
+      formWrap.appendChild(createElicitFieldRow(field, val, true).row);
+    });
+    box.appendChild(formWrap);
+    box.appendChild(createHitlOutcomeBadge(outcome.status));
+
+    var actions = el('div', 'approval-actions');
+    var submitBtn = el('button', 'btn-approve', 'Gửi bổ sung');
+    var cancelBtn = el('button', 'btn-reject', 'Hủy');
+    submitBtn.disabled = true;
+    cancelBtn.disabled = true;
+    actions.appendChild(submitBtn);
+    actions.appendChild(cancelBtn);
+    box.appendChild(actions);
+    return box;
+  }
+
+  function createReadOnlyClarificationCard(record) {
+    var payload = record.payload;
+    var outcome = record.outcome;
+    var selectedId = outcome.selectedCandidate || '';
+    var box = el('div', 'clarification-card hitl-readonly');
+
+    var header = el('div', 'clarification-header');
+    header.appendChild(el('div', 'clarification-title', 'Yêu cầu làm rõ thông tin'));
+    header.appendChild(el('span', 'clarification-badge', 'Clarification'));
+    box.appendChild(header);
+
+    var questionText = payload.friendlySummary || payload.question || payload.preview || 'Chọn phương án phù hợp:';
+    box.appendChild(el('div', 'clarification-question', questionText));
+
+    var candidates = Array.isArray(payload.candidates) ? payload.candidates : [];
+    var selectedLabel = selectedId;
+    if (candidates.length > 0) {
+      var btnGroup = el('div', 'candidate-btn-group');
+      candidates.forEach(function (c) {
+        var cid = c.id || c.provider || '';
+        var cLabel = c.label || c.provider || cid;
+        var isSelected = Boolean(selectedId && cid === selectedId);
+        if (isSelected) selectedLabel = cLabel;
+        var btn = el('button', isSelected ? 'btn-candidate selected' : 'btn-candidate');
+        btn.disabled = true;
+        btn.appendChild(el('span', 'btn-candidate-label', cLabel));
+        if (c.description) btn.appendChild(el('span', 'btn-candidate-desc', c.description));
+        btnGroup.appendChild(btn);
       });
+      box.appendChild(btnGroup);
     }
 
-    var p0 = personaList[0];
-    var singleRole = p0 && p0.role ? p0.role : 'Multi-Provider Single Agent';
-    var singleGoal = p0 && p0.goal ? p0.goal : ('Thực thi trực tiếp đa công cụ (' + providerOrder.join(', ') + ')');
-    return [{
-      agent: 'single_agent',
-      task: singleGoal,
-      persona: { role: singleRole, goal: singleGoal },
-      toolCalls: toolCalls
-    }];
+    var badgeText = selectedLabel && outcome.status !== 'rejected' ? ('Đã chọn: ' + selectedLabel) : undefined;
+    box.appendChild(createHitlOutcomeBadge(outcome.status, badgeText));
+    return box;
+  }
+
+  function createReadOnlyApprovalCard(record) {
+    var payload = record.payload;
+    var outcome = record.outcome;
+    var tool = payload.tool || {};
+    var isAuthRequired = record.kind === 'auth_required';
+    var box = el('div', 'approval hitl-readonly');
+
+    var header = el('div', 'approval-header');
+    var fallbackTitle = 'Action requires confirmation: ' + (tool.provider || '') + '.' + (tool.name || '');
+    header.appendChild(el('div', 'approval-title', payload.friendlySummary || fallbackTitle));
+    header.appendChild(el('span', 'approval-badge', isAuthRequired ? 'OAuth2 Required' : 'Write Guard'));
+    box.appendChild(header);
+
+    if (payload.preview) {
+      var previewText = typeof payload.preview === 'string' ? payload.preview : JSON.stringify(payload.preview);
+      box.appendChild(el('div', 'approval-preview', previewText));
+    }
+
+    var tech = el('details', 'technical-details');
+    tech.appendChild(el('summary', 'technical-summary', '› View raw statement'));
+    tech.appendChild(el('pre', 'code-box', pretty(tool.args || {})));
+    box.appendChild(tech);
+
+    box.appendChild(createHitlOutcomeBadge(outcome.status));
+
+    var actions = el('div', 'approval-actions');
+    var approve = el('button', 'btn-approve', isAuthRequired ? 'Đã kết nối — Tiếp tục' : 'Approve & Continue');
+    var reject = el('button', 'btn-reject', 'Reject');
+    approve.disabled = true;
+    reject.disabled = true;
+    actions.appendChild(approve);
+    actions.appendChild(reject);
+    box.appendChild(actions);
+    return box;
+  }
+
+  var READ_ONLY_HITL_RENDERERS = {
+    elicitation: createReadOnlyElicitationCard,
+    clarification: createReadOnlyClarificationCard,
+    approval: createReadOnlyApprovalCard,
+    auth_required: createReadOnlyApprovalCard
+  };
+
+  function createReadOnlyHitlCard(meta) {
+    var record = extractHitlRecord(meta);
+    if (!record) return null;
+    var renderer = READ_ONLY_HITL_RENDERERS[record.kind];
+    return renderer ? renderer(record) : null;
+  }
+
+  function hasRenderableStep(step) {
+    var hasTools = Array.isArray(step && step.toolCalls) && step.toolCalls.length > 0;
+    var hasResult = Boolean(step && step.result && String(step.result).trim());
+    return hasTools || hasResult;
+  }
+
+  function buildHistorySteps(meta, prevHasGrid) {
+    if (meta.approval && prevHasGrid) return [];
+    var steps = Array.isArray(meta.steps) ? meta.steps.filter(hasRenderableStep) : [];
+    if (steps.length > 0) return steps;
+    if (!Array.isArray(meta.toolCalls)) return [];
+
+    var executedTools = meta.toolCalls.filter(function (tc) {
+      return tc && tc.status !== 'awaiting_approval';
+    });
+    if (executedTools.length === 0) return [];
+    var fallbackPersonas = meta.personas || (meta.persona ? [meta.persona] : []);
+    return groupToolsByProvider(executedTools, fallbackPersonas);
+  }
+
+  function createHistoryAgentsGrid(steps) {
+    var gridEl = el('div', 'agents-grid');
+    steps.forEach(function (step) {
+      var card = el('div', 'agent-card');
+      var header = el('div', 'agent-header');
+      var left = el('div', 'agent-info');
+      var badge = el('span', 'agent-badge');
+      badge.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2a2 2 0 0 1 2 2v2a2 2 0 0 1-2 2 2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z"/><rect x="4" y="8" width="16" height="12" rx="2"/><path d="M2 14h2M20 14h2M9 13v2M15 13v2"/></svg>';
+      left.appendChild(badge);
+
+      var p = step.persona || {};
+      var titles = el('div', 'agent-titles');
+      titles.appendChild(el('div', 'agent-role', p.role || step.agent || 'Agent'));
+      var goalText = p.goal || step.task || '';
+      if (goalText) titles.appendChild(el('div', 'agent-goal', goalText));
+      left.appendChild(titles);
+      header.appendChild(left);
+      header.appendChild(el('span', 'agent-status done', 'Hoàn thành'));
+      card.appendChild(header);
+
+      var cardBody = el('div', 'agent-body');
+      if (Array.isArray(step.toolCalls) && step.toolCalls.length > 0) {
+        step.toolCalls.forEach(function (tc) {
+          cardBody.appendChild(createHistoryToolElement(tc));
+        });
+      }
+      card.appendChild(cardBody);
+      gridEl.appendChild(card);
+    });
+    return gridEl;
   }
 
   function loadHistory(sid) {
@@ -3003,57 +3454,24 @@ export const PLAYGROUND_HTML = /* html */ `<!doctype html>
               botBox.appendChild(createSupervisorHistoryCard(meta.routing));
             }
 
-            // 1. Phục dựng các execution steps (mỗi Persona Card bọc các tool calls của riêng nó)
-            var steps = meta.steps;
-            if ((!Array.isArray(steps) || steps.length === 0) && Array.isArray(meta.toolCalls) && meta.toolCalls.length > 0) {
-              steps = groupToolsByProvider(meta.toolCalls, meta.personas || (meta.persona ? [meta.persona] : []));
+            // 1. Card HITL đã hoàn tất (Form/Write Guard/Clarification/OAuth) render TRƯỚC steps của lượt resume
+            var approvalData = meta.approval || (idx === historyTurns.length - 1 ? res.pendingApproval : null);
+            var isSamePending = approvalData && approvalData.messageId && (approvalData.messageId === turn.id || approvalData.messageId === meta.messageId);
+            var hitlReadOnlyCard = isSamePending ? null : createReadOnlyHitlCard(meta);
+            if (hitlReadOnlyCard) {
+              botBox.appendChild(hitlReadOnlyCard);
             }
-            // Message approval/clarification mang bản sao toolCalls của reply ngay trước nó
-            // (turn bị pause): reply đã vẽ card rồi, không vẽ lặp.
+
+            // 2. Phục dựng các execution steps (bỏ qua step rỗng 0-tool)
             var prevTurn = idx > 0 ? historyTurns[idx - 1] : null;
             var prevMeta = prevTurn && prevTurn.role === 'model' ? (prevTurn.metadata || {}) : null;
-            var prevHasGrid = !!prevMeta && (
-              (Array.isArray(prevMeta.steps) && prevMeta.steps.length > 0) ||
-              (Array.isArray(prevMeta.toolCalls) && prevMeta.toolCalls.length > 0)
-            );
-            if (meta.approval && prevHasGrid) steps = [];
-
-            if (Array.isArray(steps) && steps.length > 0) {
-              var gridEl = el('div', 'agents-grid');
-              steps.forEach(function (step) {
-                var card = el('div', 'agent-card');
-                var header = el('div', 'agent-header');
-                var left = el('div', 'agent-info');
-                var badge = el('span', 'agent-badge');
-                badge.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2a2 2 0 0 1 2 2v2a2 2 0 0 1-2 2 2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z"/><rect x="4" y="8" width="16" height="12" rx="2"/><path d="M2 14h2M20 14h2M9 13v2M15 13v2"/></svg>';
-                left.appendChild(badge);
-
-                var p = step.persona || {};
-                var titles = el('div', 'agent-titles');
-                titles.appendChild(el('div', 'agent-role', p.role || step.agent || 'Agent'));
-                var goalText = p.goal || step.task || '';
-                if (goalText) titles.appendChild(el('div', 'agent-goal', goalText));
-                left.appendChild(titles);
-                header.appendChild(left);
-
-                var statusTag = el('span', 'agent-status done', 'Hoàn thành');
-                header.appendChild(statusTag);
-                card.appendChild(header);
-
-                // Body của Card chứa trực tiếp các Tool calls thuộc về Agent/Persona này!
-                var cardBody = el('div', 'agent-body');
-                if (Array.isArray(step.toolCalls) && step.toolCalls.length > 0) {
-                  step.toolCalls.forEach(function (tc, idx) {
-                    cardBody.appendChild(createHistoryToolElement(tc));
-                  });
-                }
-                card.appendChild(cardBody);
-                gridEl.appendChild(card);
-              });
-              botBox.appendChild(gridEl);
+            var prevHasGrid = Boolean(prevMeta && buildHistorySteps(prevMeta, false).length > 0);
+            var steps = buildHistorySteps(meta, prevHasGrid);
+            if (steps.length > 0) {
+              botBox.appendChild(createHistoryAgentsGrid(steps));
             }
 
-            var approvalData = meta.approval || (idx === historyTurns.length - 1 ? res.pendingApproval : null);
+            // 3. Pending checkpoint ở lượt cuối (interactive) hoặc Câu trả lời cuối
             if (approvalData) {
               var bubble = {
                 box: botBox,
@@ -3076,13 +3494,13 @@ export const PLAYGROUND_HTML = /* html */ `<!doctype html>
               renderApproval(bubble, approvalData, botBox);
             } else if (turn.text && turn.text.trim()) {
               var wrap = el('div', 'final-wrapper');
-            var head = el('div', 'final-header');
-            head.appendChild(el('span', 'final-title', '✨ Câu trả lời'));
-            wrap.appendChild(head);
-            var body = el('div', 'final-body');
-            body.innerHTML = renderMarkdown(turn.text);
-            wrap.appendChild(body);
-            botBox.appendChild(wrap);
+              var head = el('div', 'final-header');
+              head.appendChild(el('span', 'final-title', '✨ Câu trả lời'));
+              wrap.appendChild(head);
+              var body = el('div', 'final-body');
+              body.innerHTML = renderMarkdown(turn.text);
+              wrap.appendChild(body);
+              botBox.appendChild(wrap);
             }
             msgWrap.appendChild(botBox);
             log.appendChild(msgWrap);

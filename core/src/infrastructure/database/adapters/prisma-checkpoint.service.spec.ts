@@ -293,5 +293,96 @@ describe('PrismaCheckpointService', () => {
       );
       expect(res.kind).toBe(ECheckpointKind.AUTH_REQUIRED);
     });
+
+    it('TC-06: maps ECheckpointKind.ELICITATION and elicitationSpec and appends replyMessageId to conversation', async () => {
+      const now = new Date();
+      const spec = {
+        message: 'Nhập tên bảng tính',
+        source: 'schema' as const,
+        fields: [{ name: 'sheetName', label: 'Tab', type: 'string' as const, required: true }],
+      };
+      mockPrisma.checkpoint.create.mockResolvedValue({
+        id: 'cp-elicit',
+        replyMessageId: 'reply-elicit',
+        userId: 'usr_admin_default',
+        conversationId: 'conv-123',
+        workspaceId: 'default',
+        sessionType: 'web',
+        originalPrompt: 'Ghi dữ liệu',
+        pendingTool: { provider: 'google_sheets', name: 'append_row', args: {} },
+        pendingTask: 'Bổ sung tham số',
+        kind: CheckpointKind.ELICITATION,
+        riskLevel: null,
+        clarificationQuestion: 'Nhập tên bảng tính',
+        clarificationCandidates: null,
+        elicitationSpec: spec,
+        selectedProvider: null,
+        roundsSoFar: [],
+        remainingSteps: [],
+        history: [],
+        turnContext: null,
+        status: CheckpointStatus.PENDING,
+        expiresAt: new Date(now.getTime() + 100000),
+        executionStartedAt: null,
+        toolExecutedAt: null,
+        createdAt: now,
+        updatedAt: now,
+      });
+
+      const res = await service.create({
+        replyMessageId: 'reply-elicit',
+        userId: 'usr_admin_default',
+        conversationId: 'conv-123',
+        originalPrompt: 'Ghi dữ liệu',
+        pendingTask: 'Bổ sung tham số',
+        pendingTool: { provider: 'google_sheets', name: 'append_row', args: {} },
+        kind: ECheckpointKind.ELICITATION,
+        elicitationSpec: spec,
+        roundsSoFar: [],
+        history: [],
+      });
+
+      expect(mockPrisma.checkpoint.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            kind: CheckpointKind.ELICITATION,
+            elicitationSpec: spec,
+          }),
+        }),
+      );
+      expect(res.kind).toBe(ECheckpointKind.ELICITATION);
+      expect(res.elicitationSpec).toEqual(spec);
+    });
+  });
+
+  describe('claim', () => {
+    it('TC-11: persists updatedElicitationSpec when claiming an ELICITATION checkpoint', async () => {
+      const updatedSpec = {
+        message: 'Nhập ID Sheet',
+        source: 'llm_prompt' as const,
+        fields: [
+          { name: 'spreadsheetId', label: 'ID Sheet', type: 'string' as const, required: true },
+        ],
+        submittedValues: { spreadsheetId: 'sheet-999' },
+      };
+      mockPrisma.checkpoint.updateMany.mockResolvedValue({ count: 1 });
+
+      const claimed = await service.claim({
+        id: 'cp-elicit-llm',
+        toStatus: OrchestrationCheckpointStatus.APPROVED,
+        updatedElicitationSpec: updatedSpec,
+      });
+
+      expect(claimed).toEqual({ claimed: true });
+      expect(mockPrisma.checkpoint.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 'cp-elicit-llm', status: CheckpointStatus.PENDING },
+          data: expect.objectContaining({
+            status: CheckpointStatus.APPROVED,
+            elicitationSpec: updatedSpec,
+          }),
+        }),
+      );
+    });
   });
 });

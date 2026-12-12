@@ -35,7 +35,6 @@ import {
 import { TrustedRuntimeContextGuard } from '../guards';
 import { BypassTransform } from '../decorators/bypass-transform.decorator';
 import { ChatService } from '../../application/chat.service';
-import type { TurnStream } from '../../../contracts';
 import { UiStreamPresenter } from '../presenters/ui-stream.presenter';
 
 /**
@@ -100,33 +99,15 @@ export class ChatController {
     @Headers('authorization') authHeader: string | undefined,
     @Res() res: ServerResponse,
   ): Promise<void> {
-    const turn = await this.dispatchApprove(dto, authHeader);
+    const turn = await this.chatService.approve({
+      sessionId: dto.sessionId,
+      messageId: dto.messageId,
+      action: dto.action,
+      selectedProvider: dto.selectedCandidateId ?? dto.selectedProvider,
+      authHeader,
+      editedArgs: dto.editedArgs,
+    });
     await this.streamPresenter.pipe(res, turn);
-  }
-
-  private dispatchApprove(
-    dto: ApproveRequestDto,
-    authHeader: string | undefined,
-  ): Promise<TurnStream> {
-    const effectiveCandidateId = dto.selectedCandidateId ?? dto.selectedProvider;
-    if (authHeader !== undefined) {
-      return this.chatService.approve(
-        dto.sessionId,
-        dto.messageId,
-        dto.action,
-        effectiveCandidateId,
-        authHeader,
-      );
-    }
-    if (effectiveCandidateId !== undefined) {
-      return this.chatService.approve(
-        dto.sessionId,
-        dto.messageId,
-        dto.action,
-        effectiveCandidateId,
-      );
-    }
-    return this.chatService.approve(dto.sessionId, dto.messageId, dto.action);
   }
 
   @Get('stream')

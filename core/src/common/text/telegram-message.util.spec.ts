@@ -1,7 +1,11 @@
 import { EApprovalAction, ECheckpointKind } from '@agent/core/constants';
 import {
+  advanceTelegramElicitationStep,
   buildTelegramApprovalPromptView,
+  buildTelegramElicitationStepPrompt,
+  isSingleInlineEnumElicitation,
   parseTelegramAllowedChatIds,
+  parseTelegramElicitationInput,
   resolveTelegramPrompt,
   splitTelegramMessage,
   TELEGRAM_CALLBACK_RESOLVERS,
@@ -90,5 +94,60 @@ describe('telegram-message.util', () => {
       decisionLabel: '✅ Đã chọn: Sheets. Đang tiếp tục...',
     });
     expect(TELEGRAM_CALLBACK_RESOLVERS.clar(pending, '99')).toBeNull();
+  });
+
+  it('TC-12: formats elicitation views, resolves inline enum callbacks, and parses sequential text inputs', () => {
+    const enumSpec = {
+      message: 'Chọn định dạng',
+      source: 'schema' as const,
+      fields: [
+        {
+          name: 'format',
+          label: 'Định dạng',
+          type: 'enum' as const,
+          required: true,
+          enumValues: ['csv', 'xlsx'],
+        },
+      ],
+    };
+    expect(isSingleInlineEnumElicitation(enumSpec)).toBe(true);
+
+    const built = buildTelegramApprovalPromptView(
+      { messageId: 'm-e1', kind: ECheckpointKind.ELICITATION, elicitationSpec: enumSpec },
+      'tok123',
+    );
+    expect(built.view.keyboard[0][0].callback_data).toBe('elicit:tok123:0');
+    expect(
+      TELEGRAM_CALLBACK_RESOLVERS.elicit(
+        {
+          chatId: 1,
+          sessionId: 's1',
+          messageId: 'm-e1',
+          expiresAt: Date.now() + 10_000,
+          elicitationSpec: enumSpec,
+        },
+        '0',
+      ),
+    ).toEqual({
+      action: EApprovalAction.ELICIT,
+      editedArgs: { format: 'csv' },
+      decisionLabel: '✅ Đã chọn Định dạng: csv. Đang tiếp tục...',
+    });
+
+    const seqSpec = {
+      message: 'Nhập tham số',
+      source: 'schema' as const,
+      fields: [
+        { name: 'count', label: 'Số lượng', type: 'integer' as const, required: true },
+        { name: 'confirm', label: 'Xác nhận', type: 'boolean' as const, required: true },
+      ],
+    };
+    expect(buildTelegramElicitationStepPrompt(seqSpec, 0)).toContain('(1/2)');
+    expect(parseTelegramElicitationInput(seqSpec.fields[0], 'abc').ok).toBe(false);
+    expect(parseTelegramElicitationInput(seqSpec.fields[0], '10')).toEqual({ ok: true, value: 10 });
+
+    const stepResult = advanceTelegramElicitationStep(seqSpec, 0, {}, '10');
+    expect(stepResult.status).toBe('next');
+    expect(stepResult.collectedArgs).toEqual({ count: 10 });
   });
 });

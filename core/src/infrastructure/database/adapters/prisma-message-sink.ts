@@ -25,6 +25,7 @@ import { trimTurnsToCharBudget } from '../../../common/text/context-edit.util';
 import { asJsonObject } from '../../../common/text/structured-payload.util';
 import { resolveHistoryCharBudget } from '../../../common/text/token-budget.util';
 import { isEligibleHistoryMessage } from '../utils/prisma-history-filter.util';
+import { buildUpdatedMessageMetadata } from '../utils/prisma-message-metadata.util';
 import { DEFAULT_DEV_USER_ID } from './prisma-chat-session.manager';
 
 const DEFAULT_CONVERSATION = '00000000-0000-7000-8000-000000000002';
@@ -184,7 +185,8 @@ export class PrismaMessageSink implements IMessageSink {
   }
 
   async updateMessage(dto: UpdateOrchestrationMessageRequestDto): Promise<void> {
-    const text = typeof dto.content === 'string' ? dto.content : JSON.stringify(dto.content);
+    const hasContent = dto.content !== undefined;
+    const text = typeof dto.content === 'string' ? dto.content : JSON.stringify(dto.content ?? '');
     const isText = typeof dto.content === 'string';
 
     try {
@@ -209,19 +211,7 @@ export class PrismaMessageSink implements IMessageSink {
       }
 
       const existingMetadata = asJsonObject(existing.metadata) ?? {};
-
-      const updatedMetadata: Prisma.InputJsonObject = {
-        ...existingMetadata,
-        ...(typeof dto.content === 'object' && dto.content !== null
-          ? { contentPayload: JSON.parse(JSON.stringify(dto.content)) }
-          : {}),
-        ...(dto.toolCalls ? { toolCalls: JSON.parse(JSON.stringify(dto.toolCalls)) } : {}),
-        ...(dto.steps ? { steps: JSON.parse(JSON.stringify(dto.steps)) } : {}),
-        ...(dto.persona ? { persona: JSON.parse(JSON.stringify(dto.persona)) } : {}),
-        ...(dto.personas ? { personas: JSON.parse(JSON.stringify(dto.personas)) } : {}),
-        ...(dto.routing ? { routing: JSON.parse(JSON.stringify(dto.routing)) } : {}),
-        ...(dto.executionTimeMs !== undefined ? { executionTimeMs: dto.executionTimeMs } : {}),
-      };
+      const updatedMetadata = buildUpdatedMessageMetadata(existingMetadata, dto);
 
       const isPauseIndicator =
         typeof dto.content === 'string' &&
@@ -229,25 +219,28 @@ export class PrismaMessageSink implements IMessageSink {
           dto.content.includes('Cần bạn duyệt') ||
           dto.content.includes('Cần bạn làm rõ'));
 
-      const finalText = isPauseIndicator ? existing.text : text;
+      const finalText = !hasContent || isPauseIndicator ? existing.text : text;
+      const finalIsText = hasContent ? isText : existing.isText;
 
       await this.prisma.conversationMessage.update({
         where: { id: dto.id },
         data: {
           text: finalText,
-          isText,
+          isText: finalIsText,
           metadata: updatedMetadata,
           latencyMs: dto.executionTimeMs,
         },
       });
 
-      this.notify({
-        type: EMessageEventType.UPDATED,
-        id: dto.id,
-        conversationId: existing.conversationId,
-        role: existing.role === MessageRole.USER ? EMessageRole.USER : EMessageRole.MODEL,
-        content: dto.content,
-      });
+      if (dto.content !== undefined) {
+        this.notify({
+          type: EMessageEventType.UPDATED,
+          id: dto.id,
+          conversationId: existing.conversationId,
+          role: existing.role === MessageRole.USER ? EMessageRole.USER : EMessageRole.MODEL,
+          content: dto.content,
+        });
+      }
     } catch (error) {
       throw sanitizePrismaError(error, 'PrismaMessageSink.updateMessage');
     }

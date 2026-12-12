@@ -1,4 +1,5 @@
 import type { EApprovalAction } from '@agent/core/constants';
+import type { ElicitationSpec } from '../engine/elicitation.types';
 
 export interface TelegramUser {
   id: number;
@@ -68,6 +69,9 @@ export interface TelegramPendingApproval {
     provider?: string;
     label?: string;
   }>;
+  elicitationSpec?: ElicitationSpec;
+  collectedElicitationArgs?: Record<string, unknown>;
+  currentElicitationFieldIndex?: number;
 }
 
 export interface TelegramStreamApprovalPayload {
@@ -83,6 +87,7 @@ export interface TelegramStreamApprovalPayload {
   summary?: string;
   preview?: string;
   candidates?: Array<{ id?: string; provider?: string; label?: string }>;
+  elicitationSpec?: ElicitationSpec;
 }
 
 export interface TelegramStagedAttachments {
@@ -118,5 +123,30 @@ export interface TelegramStreamDeliveryResult {
 export interface TelegramCallbackResolution {
   action: EApprovalAction;
   selectedCandidateId?: string;
+  editedArgs?: Record<string, unknown>;
   decisionLabel: string;
 }
+
+export type TelegramCommandHandler = (
+  botToken: string,
+  chatId: number,
+) => Promise<void>;
+
+export interface ActiveTelegramTextElicitation {
+  token: string;
+  pending: TelegramPendingApproval;
+}
+
+export type ElicitationParseResult =
+  | { ok: true; value: string | number | boolean }
+  | { ok: false; error: string };
+
+export type TelegramElicitationStepOutcome =
+  | { status: 'invalid'; replyText: string }
+  | {
+      status: 'next';
+      nextIndex: number;
+      replyText: string;
+      collectedArgs: Record<string, unknown>;
+    }
+  | { status: 'completed'; collectedArgs: Record<string, unknown> };

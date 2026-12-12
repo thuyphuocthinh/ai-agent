@@ -23,6 +23,7 @@ import { DelegationDto, SupervisorRoundDto } from '../../../contracts/dtos/super
 import { ChatHistoryTurnDto } from '../../../contracts/dtos/message-client.dto';
 import { ToolCallTraceDto } from '../../../contracts/dtos/react-loop.dto';
 import { EExecutionEngineMode } from '../../../contracts/engine/execution-engine.interface';
+import type { ElicitationSpec } from '../../../contracts/engine/elicitation.types';
 import { PrismaService } from '../prisma.service';
 import { sanitizePrismaError } from '../../../common/errors';
 import { CheckpointKind, CheckpointStatus, Prisma } from '@prisma/client';
@@ -34,6 +35,7 @@ const CHECKPOINT_KIND_TO_PRISMA: Readonly<Record<string, CheckpointKind>> = {
   [ECheckpointKind.APPROVAL]: CheckpointKind.APPROVAL,
   [ECheckpointKind.CLARIFICATION]: CheckpointKind.CLARIFICATION,
   [ECheckpointKind.AUTH_REQUIRED]: CheckpointKind.AUTH_REQUIRED,
+  [ECheckpointKind.ELICITATION]: CheckpointKind.ELICITATION,
 };
 
 /**
@@ -104,6 +106,13 @@ export class PrismaCheckpointService {
       const checkpointKind =
         (dto.kind ? CHECKPOINT_KIND_TO_PRISMA[dto.kind] : undefined) ??
         CheckpointKind.APPROVAL;
+      let serializedElicitation: Prisma.InputJsonValue | typeof Prisma.JsonNull =
+        Prisma.JsonNull;
+      if (dto.elicitationSpec) {
+        serializedElicitation = JSON.parse(
+          JSON.stringify(dto.elicitationSpec),
+        ) as Prisma.InputJsonObject;
+      }
 
       const created = await this.prisma.checkpoint.create({
         data: {
@@ -119,6 +128,7 @@ export class PrismaCheckpointService {
           riskLevel: dto.riskLevel ?? null,
           clarificationQuestion: dto.clarificationQuestion ?? null,
           clarificationCandidates: dto.clarificationCandidates ? (JSON.parse(JSON.stringify(dto.clarificationCandidates)) as Prisma.InputJsonArray) : Prisma.JsonNull,
+          elicitationSpec: serializedElicitation,
           selectedProvider: null,
           roundsSoFar: (dto.roundsSoFar
             ? [
@@ -143,7 +153,8 @@ export class PrismaCheckpointService {
       if (
         replyMessageId &&
         (checkpointKind === CheckpointKind.APPROVAL ||
-          checkpointKind === CheckpointKind.AUTH_REQUIRED) &&
+          checkpointKind === CheckpointKind.AUTH_REQUIRED ||
+          checkpointKind === CheckpointKind.ELICITATION) &&
         this.prisma.conversation?.findUnique
       ) {
         const conv = await this.prisma.conversation.findUnique({
@@ -283,6 +294,11 @@ export class PrismaCheckpointService {
           ? (JSON.parse(JSON.stringify(dto.updatedPendingTool)) as Prisma.InputJsonObject)
           : Prisma.JsonNull;
       }
+      if (dto.updatedElicitationSpec !== undefined) {
+        updateData.elicitationSpec = dto.updatedElicitationSpec
+          ? (JSON.parse(JSON.stringify(dto.updatedElicitationSpec)) as Prisma.InputJsonObject)
+          : Prisma.JsonNull;
+      }
 
       const result = await this.prisma.checkpoint.updateMany({
         where: {
@@ -389,6 +405,7 @@ export class PrismaCheckpointService {
     riskLevel: string | null;
     clarificationQuestion: string | null;
     clarificationCandidates: Prisma.JsonValue | null;
+    elicitationSpec: Prisma.JsonValue | null;
     selectedProvider: string | null;
     roundsSoFar: Prisma.JsonValue;
     remainingSteps: Prisma.JsonValue;
@@ -441,6 +458,7 @@ export class PrismaCheckpointService {
       riskLevel: (record.riskLevel as ECheckpointRiskLevel) ?? null,
       clarificationQuestion: record.clarificationQuestion ?? null,
       clarificationCandidates: (record.clarificationCandidates as unknown as AmbiguousAgentCandidate[]) ?? null,
+      elicitationSpec: (record.elicitationSpec as unknown as ElicitationSpec) ?? null,
       selectedProvider: record.selectedProvider ?? null,
       expiresAt: record.expiresAt,
       toolExecutedAt: record.toolExecutedAt ?? null,

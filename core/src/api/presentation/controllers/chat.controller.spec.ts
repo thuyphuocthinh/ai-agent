@@ -164,9 +164,11 @@ describe('ChatController', () => {
       expect(response.status).toBe(200);
       expect(text).toContain('data: [DONE]');
       expect(service.approve).toHaveBeenCalledWith(
-        SESSION,
-        '9a8b7c6d-1e2f-4a3b-8c4d-5e6f7a8b9c0d',
-        'approve',
+        expect.objectContaining({
+          sessionId: SESSION,
+          messageId: '9a8b7c6d-1e2f-4a3b-8c4d-5e6f7a8b9c0d',
+          action: 'approve',
+        }),
       );
     });
 
@@ -187,11 +189,12 @@ describe('ChatController', () => {
 
       expect(response.status).toBe(200);
       expect(service.approve).toHaveBeenCalledWith(
-        SESSION,
-        '9a8b7c6d-1e2f-4a3b-8c4d-5e6f7a8b9c0d',
-        'approve',
-        undefined,
-        'Bearer delegation-jwt-123',
+        expect.objectContaining({
+          sessionId: SESSION,
+          messageId: '9a8b7c6d-1e2f-4a3b-8c4d-5e6f7a8b9c0d',
+          action: 'approve',
+          authHeader: 'Bearer delegation-jwt-123',
+        }),
       );
     });
 

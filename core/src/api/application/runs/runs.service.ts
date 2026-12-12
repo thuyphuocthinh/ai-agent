@@ -14,6 +14,7 @@ import type {
   HeadlessRunStatus,
   HeadlessRunWebhookPayload,
   HeadlessWebhookEventType,
+  StreamDeliveryOutcome,
   TurnStream,
 } from '../../../contracts';
 import { TelegramBotApiClient } from '../../../infrastructure/channels/telegram/telegram-bot-api.client';
@@ -24,12 +25,21 @@ import { TelegramTurnStreamer } from '../telegram/telegram-turn-streamer.service
 
 const MAX_RETAINED_RUNS = 200;
 
-interface StreamDeliveryOutcome {
-  status: HeadlessRunStatus;
-  webhookEvent: HeadlessWebhookEventType;
-  text?: string;
-  error?: string;
-}
+const APPROVAL_DELIVERY_BY_KIND: Readonly<Record<string, StreamDeliveryOutcome>> = {
+  [ECheckpointKind.AUTH_REQUIRED]: {
+    status: 'awaiting_auth',
+    webhookEvent: 'run.auth_required',
+  },
+  [ECheckpointKind.ELICITATION]: {
+    status: 'awaiting_elicitation',
+    webhookEvent: 'run.elicitation_required',
+  },
+};
+
+const DEFAULT_APPROVAL_DELIVERY: StreamDeliveryOutcome = {
+  status: 'awaiting_approval',
+  webhookEvent: 'run.approval_required',
+};
 
 /**
  * Điều phối các tác vụ chạy ngầm (`POST /api/runs`, Cron Briefing) tách khỏi SSE stream.
@@ -193,11 +203,8 @@ export class RunsService {
       };
     }
     if (outcome.hasApproval) {
-      const isAuth = outcome.approvalKind === ECheckpointKind.AUTH_REQUIRED;
-      return {
-        status: isAuth ? 'awaiting_auth' : 'awaiting_approval',
-        webhookEvent: isAuth ? 'run.auth_required' : 'run.approval_required',
-      };
+      if (!outcome.approvalKind) return DEFAULT_APPROVAL_DELIVERY;
+      return APPROVAL_DELIVERY_BY_KIND[outcome.approvalKind] ?? DEFAULT_APPROVAL_DELIVERY;
     }
     return {
       status: 'completed',

@@ -1,10 +1,12 @@
 import { Injectable } from '@nestjs/common';
 import {
   buildTelegramApprovalPromptView,
+  isSingleInlineEnumElicitation,
   splitTelegramMessage,
 } from '../../../common/text/telegram-message.util';
 import { collectTurnStreamState } from '../../../common/text/turn-stream-collector.util';
 import type {
+  ActiveTelegramTextElicitation,
   TelegramPendingApproval,
   TelegramStreamApprovalPayload,
   TelegramStreamDeliveryResult,
@@ -24,6 +26,7 @@ const APPROVAL_TTL_MS = 15 * 60 * 1000;
 @Injectable()
 export class TelegramTurnStreamer {
   private readonly pendingApprovals = new Map<string, TelegramPendingApproval>();
+  private readonly pendingTextElicitationsByChat = new Map<number, string>();
 
   constructor(private readonly telegramApi: TelegramBotApiClient) {}
 
@@ -37,7 +40,31 @@ export class TelegramTurnStreamer {
       return undefined;
     }
     this.pendingApprovals.delete(token);
+    if (this.pendingTextElicitationsByChat.get(chatId) === token) {
+      this.pendingTextElicitationsByChat.delete(chatId);
+    }
     return pending;
+  }
+
+  getActiveTextElicitation(
+    chatId: number,
+  ): ActiveTelegramTextElicitation | undefined {
+    this.pruneExpiredApprovals();
+    const token = this.pendingTextElicitationsByChat.get(chatId);
+    if (!token) return undefined;
+    const pending = this.pendingApprovals.get(token);
+    if (!pending || pending.chatId !== chatId || pending.expiresAt <= Date.now()) {
+      this.pendingTextElicitationsByChat.delete(chatId);
+      return undefined;
+    }
+    return { token, pending };
+  }
+
+  clearActiveTextElicitation(chatId: number): void {
+    const token = this.pendingTextElicitationsByChat.get(chatId);
+    if (!token) return;
+    this.pendingApprovals.delete(token);
+    this.pendingTextElicitationsByChat.delete(chatId);
   }
 
   peekPendingApproval(token: string): TelegramPendingApproval | undefined {
@@ -139,8 +166,21 @@ export class TelegramTurnStreamer {
       expiresAt: Date.now() + APPROVAL_TTL_MS,
       candidates: view.candidates,
     };
+    if (approval.elicitationSpec) {
+      pendingApproval.elicitationSpec = approval.elicitationSpec;
+    }
     this.pruneExpiredApprovals();
     this.pendingApprovals.set(token, pendingApproval);
+
+    const needsTextReplies =
+      approval.elicitationSpec &&
+      approval.elicitationSpec.fields.length > 0 &&
+      !isSingleInlineEnumElicitation(approval.elicitationSpec);
+    if (needsTextReplies) {
+      pendingApproval.collectedElicitationArgs = {};
+      pendingApproval.currentElicitationFieldIndex = 0;
+      this.pendingTextElicitationsByChat.set(chatId, token);
+    }
 
     return {
       approvalToken: token,
@@ -154,6 +194,9 @@ export class TelegramTurnStreamer {
     for (const [key, item] of this.pendingApprovals.entries()) {
       if (item.expiresAt <= now) {
         this.pendingApprovals.delete(key);
+        if (this.pendingTextElicitationsByChat.get(item.chatId) === key) {
+          this.pendingTextElicitationsByChat.delete(item.chatId);
+        }
       }
     }
   }

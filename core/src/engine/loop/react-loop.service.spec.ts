@@ -5,6 +5,7 @@ import {
   HISTORY_SEARCH_TOOL_NAME,
   ORCHESTRATION_CONSTANTS,
   ORCHESTRATION_SELF_CHECK_PROMPT,
+  REACT_USER_INPUT_ELICITATION_GUIDANCE,
 } from '@agent/core/constants';
 import { ReactLoopService } from './react-loop.service';
 import { McpToolConnectorService } from '../../infrastructure/tools/mcp/mcp-tool-connector.service';
@@ -191,6 +192,7 @@ describe('ReactLoopService', () => {
     expect(result.toolCalls).toEqual([
       {
         tool: 'sql_server.get_database_schema',
+        friendlySummary: 'Tra cứu cấu trúc cơ sở dữ liệu',
         status: 'success',
         resultPreview: 'result data',
         argsPreview: '{}',
@@ -1317,6 +1319,7 @@ describe('ReactLoopService', () => {
       expect(result.toolCalls).toEqual([
         {
           tool: 'github.list_issues',
+          friendlySummary: 'Tra cứu danh sách issue trên GitHub',
           status: 'success',
           resultPreview: 'result data',
           argsPreview: '{}',
@@ -1445,6 +1448,7 @@ describe('ReactLoopService', () => {
 
       expect(result.toolCalls[0]).toEqual({
         tool: 'sql_server.get_database_schema',
+        friendlySummary: 'Tra cứu cấu trúc cơ sở dữ liệu',
         status: 'error',
         resultPreview: 'ECONNREFUSED',
         argsPreview: '{}',
@@ -1540,12 +1544,14 @@ describe('ReactLoopService', () => {
       expect(result.toolCalls.slice(0, 2)).toEqual([
         {
           tool: 'sql_server.get_database_schema',
+          friendlySummary: 'Tra cứu cấu trúc cơ sở dữ liệu',
           status: 'success',
           resultPreview: 'result data',
           argsPreview: expectedArgsPreview,
         },
         {
           tool: 'sql_server.get_database_schema',
+          friendlySummary: 'Tra cứu cấu trúc cơ sở dữ liệu',
           status: 'success',
           resultPreview: 'result data',
           argsPreview: expectedArgsPreview,
@@ -1659,6 +1665,7 @@ describe('ReactLoopService', () => {
       });
       expect(result.toolCalls[0]).toEqual({
         tool: 'sql_server.get_database_schema',
+        friendlySummary: 'Tra cứu cấu trúc cơ sở dữ liệu',
         status: 'success',
         resultPreview: 'result data',
         argsPreview: '{}',
@@ -2092,6 +2099,7 @@ describe('ReactLoopService', () => {
       expect(error.toolCalls).toEqual([
         {
           tool: 'sql_server.get_database_schema',
+          friendlySummary: 'Tra cứu cấu trúc cơ sở dữ liệu',
           status: 'success',
           resultPreview: 'result data',
           argsPreview: '{}',
@@ -2340,6 +2348,30 @@ describe('ReactLoopService', () => {
       // đây là bằng chứng signal đã được forward xuống setup phase
       expect(capturedSignal).toBeDefined();
       expect(capturedSignal).toBeInstanceOf(AbortSignal);
+    });
+  });
+
+  describe('LLM user-input elicitation gating (TC-07 / AC-9)', () => {
+    it('TC-07: hides request_user_input guidance when pure-chat agent receives no effective tools', async () => {
+      mockMcpClient.getTools.mockResolvedValue([]);
+      mockSession.sendMessage.mockResolvedValueOnce({
+        text: 'Xin chào, mình có thể giúp gì cho bạn?',
+        toolCalls: [],
+      });
+
+      await service.run({
+        ...baseDto,
+        prompt: 'Chào bạn, hôm nay thế nào?',
+      });
+
+      const startChatCall = mockStrategy.startChat.mock.calls[0][0] as {
+        tools: Array<{ name: string }>;
+        systemInstruction: string;
+      };
+      expect(startChatCall.tools).toEqual([]);
+      expect(startChatCall.systemInstruction).not.toContain(
+        REACT_USER_INPUT_ELICITATION_GUIDANCE,
+      );
     });
   });
 });

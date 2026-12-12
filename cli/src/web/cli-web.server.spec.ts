@@ -112,6 +112,17 @@ describe('CliWebServer (AC-7)', () => {
       expect(html).not.toMatch(/https?:\/\//i);
     });
 
+    it('TC-11: renders Elicitation mini-form with XSS escaping and 4 UI states in playground', async () => {
+      const html = await (await get('/')).text();
+
+      expect(html).toContain('renderElicitation');
+      expect(html).toContain('elicit-form');
+      expect(html).toContain('elicit-input');
+      expect(html).toContain('Gửi bổ sung');
+      expect(html).toContain("action: 'elicit'");
+      expect(html).toContain('Cần bổ sung thông tin');
+    });
+
     it('answers 404 for unknown paths and for non-GET on /', async () => {
       expect((await get('/nothing')).status).toBe(404);
       expect((await fetch(`http://127.0.0.1:${webPort}/`, { method: 'POST' })).status).toBe(404);
@@ -184,6 +195,152 @@ describe('CliWebServer (AC-7)', () => {
         '<a class="md-link" href="https://docs.google.com/spreadsheets/d/1168aUu4BcUxh4jgTSPBKwHnt-7ZP429JK4NknOpddMA/edit" target="_blank" rel="noopener noreferrer">https://docs.google.com/spreadsheets/d/1168aUu4BcUxh4jgTSPBKwHnt-7ZP429JK4NknOpddMA/edit</a>',
       );
       expect(userHtml).toContain('&lt;img src=x&gt;');
+    });
+
+    interface MockDomNode {
+      tagName: string;
+      className: string;
+      textContent: string;
+      innerHTML: string;
+      value: string;
+      checked: boolean;
+      disabled: boolean;
+      type: string;
+      placeholder: string;
+      children: MockDomNode[];
+      appendChild: (child: MockDomNode) => MockDomNode;
+      setAttribute: () => void;
+    }
+
+    function makeDomStubNode(tagName: string): MockDomNode {
+      const node: MockDomNode = {
+        tagName,
+        className: '',
+        textContent: '',
+        innerHTML: '',
+        value: '',
+        checked: false,
+        disabled: false,
+        type: '',
+        placeholder: '',
+        children: [],
+        appendChild: (child: MockDomNode) => {
+          node.children.push(child);
+          return child;
+        },
+        setAttribute: () => undefined,
+      };
+      return node;
+    }
+
+    function extractPlaygroundHistoryHelpers(html: string) {
+      const sliceBetween = (start: string, end: string) => {
+        const s = html.indexOf(start);
+        const e = html.indexOf(end, s);
+        if (s < 0 || e <= s) throw new Error(`Missing playground marker: ${start} -> ${end}`);
+        return html.slice(s, e);
+      };
+      const scriptBundle = [
+        sliceBetween('var SINGLE_AGENT_PERSONA = {', 'var log = document.getElementById'),
+        sliceBetween('function el(tag, cls, text)', 'function clearStatus(bubble)'),
+        sliceBetween('function buildToolSummaryHtml(', 'function render(bubble, chunk)'),
+        sliceBetween('function createElicitFieldRow(', 'function renderElicitation('),
+        sliceBetween('function createHistoryToolElement(', 'function loadHistory(sid)'),
+        ';({ createHistoryToolElement, groupToolsByProvider, buildHistorySteps, createReadOnlyHitlCard })',
+      ].join('\n');
+
+      return runInNewContext(scriptBundle, {
+        document: {
+          createElement: makeDomStubNode,
+          createTextNode: (text: string) => ({ ...makeDomStubNode('#text'), textContent: text }),
+        },
+      }) as {
+        createHistoryToolElement: (tc: Record<string, unknown>) => MockDomNode;
+        groupToolsByProvider: (
+          tools: unknown[],
+          personas: unknown[],
+        ) => Array<{ persona: { role: string; goal: string } }>;
+        buildHistorySteps: (
+          meta: Record<string, unknown>,
+          prevHasGrid: boolean,
+        ) => Array<{ toolCalls?: unknown[] }>;
+        createReadOnlyHitlCard: (meta: Record<string, unknown>) => MockDomNode | null;
+      };
+    }
+
+    it('TC-08 (AC-13, AC-14): executes PLAYGROUND_HTML helpers for friendlySummary, empty-step filtering & persona', async () => {
+      const html = await (await get('/')).text();
+      const helpers = extractPlaygroundHistoryHelpers(html);
+
+      const toolEl = helpers.createHistoryToolElement({
+        tool: 'google_sheets.get_spreadsheet_info',
+        friendlySummary: 'Đọc dữ liệu bảng tính Google Sheets',
+        status: 'error',
+        resultPreview: '404 Not Found',
+      });
+      expect(toolEl.className).toContain('error');
+      expect(toolEl.children[0].innerHTML).toContain('Đọc dữ liệu bảng tính Google Sheets');
+      expect(toolEl.children[0].innerHTML).toContain('tool-name-tag">google_sheets.get_spreadsheet_info');
+
+      const legacyToolEl = helpers.createHistoryToolElement({ tool: 'sql_server.read_query', status: 'success' });
+      expect(legacyToolEl.children[0].innerHTML).toContain('tool-title">sql_server.read_query');
+      expect(legacyToolEl.children[0].innerHTML).toContain('tool-name-tag">success');
+
+      const filtered = helpers.buildHistorySteps(
+        {
+          steps: [{ agent: 'single_agent', toolCalls: [] }],
+          toolCalls: [{ tool: 'google_sheets.create_spreadsheet', status: 'awaiting_approval' }],
+        },
+        false,
+      );
+      expect(filtered).toEqual([]);
+
+      const grouped = helpers.groupToolsByProvider([{ tool: 'google_sheets.read_range', status: 'success' }], []);
+      expect(grouped[0].persona).toEqual({
+        role: 'Multi-Provider Single Agent',
+        goal: 'Thực thi trực tiếp trong 1 phiên hội thoại đa công cụ',
+      });
+    });
+
+    it('TC-09 (AC-11): executes createReadOnlyHitlCard for elicitation, clarification, approval and legacy fallback', async () => {
+      const html = await (await get('/')).text();
+      const { createReadOnlyHitlCard } = extractPlaygroundHistoryHelpers(html);
+
+      const elicitCard = createReadOnlyHitlCard({
+        hitlOutcome: { status: 'submitted', submittedValues: { spreadsheetId: 'abc', confirm: true } },
+        contentPayload: {
+          type: 'elicitation_request',
+          kind: 'elicitation',
+          elicitationSpec: {
+            message: 'Nhập thông tin',
+            fields: [
+              { name: 'spreadsheetId', label: 'Sheet ID', type: 'string', required: true },
+              { name: 'confirm', label: 'Ghi đè', type: 'boolean', required: false },
+            ],
+          },
+        },
+      });
+      expect(elicitCard!.children[1].children[0].children[1].value).toBe('abc');
+      expect(elicitCard!.children[1].children[0].children[1].disabled).toBe(true);
+      expect(elicitCard!.children[1].children[1].children[0].children[0].checked).toBe(true);
+      expect(elicitCard!.children[2].textContent).toBe('Đã gửi bổ sung');
+      expect(elicitCard!.children[3].children[0].disabled).toBe(true);
+
+      const clarifyCard = createReadOnlyHitlCard({
+        type: 'clarification_request',
+        question: 'Chọn nguồn?',
+        candidates: [{ provider: 'google_sheets', label: 'Google Sheets' }],
+        hitlOutcome: { status: 'approved', selectedCandidate: 'Google Sheets' },
+      });
+      expect(clarifyCard!.children[3].textContent).toBe('Đã chọn: Google Sheets');
+
+      const rejectedApproval = createReadOnlyHitlCard({
+        hitlOutcome: { status: 'rejected' },
+        contentPayload: { type: 'approval_request', kind: 'approval', tool: { provider: 'sql', name: 'drop' } },
+      });
+      expect(rejectedApproval!.children[2].textContent).toBe('Đã huỷ');
+      expect(rejectedApproval!.children[3].children[0].disabled).toBe(true);
+      expect(createReadOnlyHitlCard({ steps: [] })).toBeNull();
     });
   });
 

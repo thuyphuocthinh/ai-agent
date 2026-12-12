@@ -7,6 +7,7 @@ jest.mock('langsmith/traceable', () => ({
   getCurrentRunTree: (...args: unknown[]) => mockGetCurrentRunTree(...args),
 }));
 
+import { SUPERVISOR_PLAN_SCHEMA } from '@agent/core/constants';
 import { GeminiStrategy } from './gemini.strategy';
 
 // rawSend() calls chat.sendMessageStream(), which returns { stream, response } — stream is an
@@ -365,6 +366,44 @@ describe('GeminiStrategy', () => {
       await session.sendMessage('hi');
 
       expect(runTree.metadata?.usage_metadata?.cached_tokens).toBe(1500);
+    });
+
+    it('TC-01: converts SUPERVISOR_PLAN_SCHEMA cleanly for Gemini without unsupported keywords', async () => {
+      mockGenerateContent.mockResolvedValue({
+        response: {
+          text: () =>
+            '{"rationale":"thiếu sheet","action":"elicit","elicitation":{"message":"Nhập sheet","fields":[{"name":"sheetId","label":"Sheet ID","type":"string"}]}}',
+        },
+      });
+
+      const result = await strategy.generateStructured({
+        model: 'gemini-2.0-flash',
+        systemInstruction: 'sys',
+        prompt: 'Ghi Google Sheet',
+        schema: SUPERVISOR_PLAN_SCHEMA,
+      });
+
+      const modelConfig = mockGetGenerativeModel.mock.calls[0][0] as {
+        generationConfig: {
+          responseSchema: {
+            properties: {
+              action: { format?: string; enum?: string[] };
+              elicitation: {
+                properties: {
+                  fields: { items: { properties: { type: { format?: string } } } };
+                };
+              };
+            };
+          };
+        };
+      };
+      const responseSchema = modelConfig.generationConfig.responseSchema;
+      expect(responseSchema.properties.action.format).toBe('enum');
+      expect(responseSchema.properties.action.enum).toContain('elicit');
+      expect(
+        responseSchema.properties.elicitation.properties.fields.items.properties.type.format,
+      ).toBe('enum');
+      expect(result).toMatchObject({ action: 'elicit' });
     });
   });
 });

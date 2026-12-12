@@ -29,6 +29,7 @@ import {
   AvailableAgentDto,
   DelegationDto,
   PersonaDto,
+  SupervisorPlanDto,
   SupervisorRoundDto,
 } from '../../../contracts/dtos/supervisor.dto';
 import { ToolCallTraceDto } from '../../../contracts/dtos/react-loop.dto';
@@ -38,6 +39,7 @@ import {
 } from '../../../contracts/dtos/message-client.dto';
 import { ApprovalRequiredError } from '../../loop/errors/approval-required.error';
 import { AuthRequiredError } from '../../loop/errors/auth-required.error';
+import { ElicitationRequiredError } from '../../../contracts/engine/elicitation-required.error';
 import { AuthRequiredDelegateResult } from '../../../contracts/engine/orchestration-answer.types';
 import { ClarificationRequiredError } from '../../../contracts/engine/clarification-required.error';
 import { AgentCancellationService } from '../../cancellation/agent-cancellation.service';
@@ -52,6 +54,7 @@ import { capRoundResultsWeighted } from '../../../common/text/token-budget.util'
 import { MemoryManagerService } from '../../../memory/memory-manager.service';
 import { hasPendingActionStep } from '../../../common/pending-action-step.util';
 import { sanitizePersona } from '../../loop/utils/persona-prompt.util';
+import { normalizeLlmElicitationSpec } from '../../loop/utils/elicitation-schema.util';
 import {
   buildUngroundedNumbersDisclaimer,
   verifyNumericFactConsistency,
@@ -274,34 +277,13 @@ export class TurnResolverRun {
       )
       .catch(() => {});
 
-    const plan =
-      typeof this.supervisor.planWithContext === 'function'
-        ? await this.supervisor.planWithContext({
-            prompt: this.prompt,
-            agents: this.agents,
-            rounds: this.rounds,
-            history: this.history,
-            contextSummary: this.contextSummary,
-            rankingCache: agentRankingCache,
-            signal: this.signal,
-            channelId: conversationId,
-            workspaceId: this.data.workspaceId,
-            runtimeContext: this.data.runtimeContext,
-            hasAttachedFiles: Boolean(this.data.attachedFiles?.length),
-          })
-        : await this.supervisor.plan(
-            this.prompt,
-            this.agents,
-            this.rounds,
-            this.history,
-            agentRankingCache,
-            this.signal,
-            conversationId,
-            this.data.workspaceId,
-          );
+    const plan = await this.requestSupervisorPlan(conversationId, agentRankingCache);
 
     if (plan.action === 'respond') {
       return { done: true, answer: await this.finalizeAnswer(plan.answer) };
+    }
+    if (plan.action === 'elicit') {
+      return this.handleSupervisorPlanElicitation(plan);
     }
 
     const steps = plan.steps ?? [];
@@ -339,6 +321,64 @@ export class TurnResolverRun {
     }
 
     return { done: false, steps };
+  }
+
+  private requestSupervisorPlan(
+    conversationId: string,
+    agentRankingCache: AgentRankingCache,
+  ): Promise<SupervisorPlanDto> {
+    if (typeof this.supervisor.planWithContext === 'function') {
+      return this.supervisor.planWithContext({
+        prompt: this.prompt,
+        agents: this.agents,
+        rounds: this.rounds,
+        history: this.history,
+        contextSummary: this.contextSummary,
+        rankingCache: agentRankingCache,
+        signal: this.signal,
+        channelId: conversationId,
+        workspaceId: this.data.workspaceId,
+        runtimeContext: this.data.runtimeContext,
+        hasAttachedFiles: Boolean(this.data.attachedFiles?.length),
+      });
+    }
+    return this.supervisor.plan(
+      this.prompt,
+      this.agents,
+      this.rounds,
+      this.history,
+      agentRankingCache,
+      this.signal,
+      conversationId,
+      this.data.workspaceId,
+    );
+  }
+
+  private async handleSupervisorPlanElicitation(
+    plan: SupervisorPlanDto,
+  ): Promise<PlanOutcome> {
+    const llmSpec = normalizeLlmElicitationSpec(plan.elicitation);
+    if (!llmSpec) {
+      return {
+        done: true,
+        answer: await this.finalizeAnswer(
+          plan.answer || 'Bạn vui lòng cung cấp thêm thông tin để tiếp tục.',
+        ),
+      };
+    }
+    this.metrics.incrementBehaviorSignal('elicitation_required');
+    return {
+      done: true,
+      answer: await this.checkpointPause.pauseForElicitation(
+        this.data,
+        this.prompt,
+        this.rounds,
+        this.toolCalls,
+        this.history,
+        { args: {}, spec: llmSpec },
+        [],
+      ),
+    };
   }
 
   /** true nghĩa là ĐÃ push round guardrail + cần re-plan — gọi nơi gọi tự
@@ -387,12 +427,8 @@ export class TurnResolverRun {
         ),
       );
     } catch (error) {
-      if (error instanceof ClarificationRequiredError) {
-        return {
-          done: true,
-          answer: await this.handleClarification(error, remainingSteps),
-        };
-      }
+      const paused = await this.tryPauseFromBatchError(error, remainingSteps);
+      if (paused) return { done: true, answer: paused };
       throw error;
     }
 
@@ -487,6 +523,19 @@ export class TurnResolverRun {
     });
   }
 
+  private async tryPauseFromBatchError(
+    error: unknown,
+    remainingSteps: DelegationDto[],
+  ): Promise<AnswerResult | null> {
+    if (error instanceof ClarificationRequiredError) {
+      return this.handleClarification(error, remainingSteps);
+    }
+    if (error instanceof ElicitationRequiredError) {
+      return this.handleElicitation(error, remainingSteps);
+    }
+    return null;
+  }
+
   // Tool cần người dùng hỏi lại: dừng turn, lưu checkpoint kèm các ứng viên.
   private async handleClarification(
     error: ClarificationRequiredError,
@@ -506,6 +555,22 @@ export class TurnResolverRun {
       this.history,
       error.question,
       candidates,
+      remainingSteps,
+    );
+  }
+
+  private async handleElicitation(
+    error: ElicitationRequiredError,
+    remainingSteps: DelegationDto[],
+  ): Promise<AnswerResult> {
+    this.metrics.incrementBehaviorSignal('elicitation_required');
+    return this.checkpointPause.pauseForElicitation(
+      this.data,
+      this.prompt,
+      this.rounds,
+      [...this.toolCalls, ...error.toolCalls],
+      this.history,
+      error.elicitationRequest,
       remainingSteps,
     );
   }
@@ -963,6 +1028,9 @@ export class TurnResolverRun {
       };
     }
     if (error instanceof ClarificationRequiredError) {
+      throw error;
+    }
+    if (error instanceof ElicitationRequiredError) {
       throw error;
     }
     this.logger.error(

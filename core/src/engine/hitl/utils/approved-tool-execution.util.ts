@@ -18,6 +18,33 @@ export interface ApprovedToolExecution {
   trace: ToolCallTraceDto;
 }
 
+/**
+ * Kiểm tra metadata của tool (`destructiveHint` / `isIrreversible`) trước khi
+ * tự động thực thi tool vừa được bổ sung tham số qua Elicitation.
+ */
+export async function isPendingToolDestructive(
+  toolProvider: IToolProvider | undefined,
+  pendingTool: PendingToolCall,
+  userId?: string,
+  workspaceId?: string,
+): Promise<boolean> {
+  if (!toolProvider) return false;
+  try {
+    const tools = await toolProvider.getTools(
+      pendingTool.provider,
+      undefined,
+      undefined,
+      workspaceId,
+      userId,
+    );
+    const matched = tools.find((t) => t.name === pendingTool.name);
+    if (!matched) return false;
+    return Boolean(matched.annotations?.destructiveHint || matched.isIrreversible);
+  } catch {
+    return false;
+  }
+}
+
 // Chạy tool đã được người dùng duyệt: gọi tool thật, đánh dấu checkpoint "đã thực thi" ngay
 // sau khi tool chạy (kể cả khi tool trả lỗi) để cron cleanup biết hành động đã chạy, rồi dựng trace.
 export async function executeApprovedTool(

@@ -13,10 +13,17 @@ import { AnswerResult } from '../../../contracts/engine/orchestration-answer.typ
 import { SupervisorService } from '../../supervisor/supervisor.service';
 import { AvailableAgentDto } from '../../../contracts/dtos/supervisor.dto';
 import { MemoryManagerService } from '../../../memory/memory-manager.service';
-import { EMessageRole, ORCHESTRATION_CONSTANTS } from '../../../constants';
+import {
+  ECheckpointKind,
+  EMessageRole,
+  ESupervisorVerdict,
+  ORCHESTRATION_CONSTANTS,
+  SINGLE_AGENT_DISPLAY_PERSONA,
+} from '../../../constants';
 import { IStreamSink } from '../../../contracts';
 import { ApprovalRequiredError } from '../../loop/errors/approval-required.error';
 import { AuthRequiredError } from '../../loop/errors/auth-required.error';
+import { ElicitationRequiredError } from '../../../contracts/engine/elicitation-required.error';
 
 describe('AutonomousEngine', () => {
   let engine: AutonomousEngine;
@@ -860,5 +867,375 @@ describe('AutonomousEngine — HITL resume turnContext & authHeader (AC-14 & AC-
       }),
       undefined,
     );
+  });
+
+  it('TC-09: pauses via pauseForElicitation on ElicitationRequiredError and executes safe tool directly on resume with 0 extra LLM tool-call', async () => {
+    const reactLoop = {
+      run: jest
+        .fn()
+        .mockRejectedValueOnce(
+          new ElicitationRequiredError({
+            provider: 'google_sheets',
+            toolName: 'append_row',
+            args: { spreadsheetId: 'sheet-1' },
+            spec: {
+              message: 'Nhập tên sheet',
+              source: 'schema',
+              fields: [{ name: 'sheetName', label: 'Tên sheet', type: 'string', required: true }],
+            },
+          }),
+        )
+        .mockResolvedValueOnce({ answer: 'Đã ghi xong vào tab Orders.', toolCalls: [] }),
+    };
+    const cancellation = { isCancelled: jest.fn().mockResolvedValue(false) };
+    const checkpointPause = {
+      pauseForApproval: jest.fn(),
+      pauseForClarification: jest.fn(),
+      pauseForElicitation: jest.fn().mockResolvedValue({ content: '' }),
+    };
+    const metrics = { incrementBehaviorSignal: jest.fn() };
+    const supervisor = {
+      getAvailableAgents: jest.fn().mockResolvedValue([
+        { provider: 'google_sheets', label: 'Google Sheets', description: 'Sheets' },
+      ]),
+      decideNextAction: jest.fn(),
+    };
+    const toolProvider = {
+      getTools: jest.fn().mockResolvedValue([
+        { name: 'append_row', annotations: { destructiveHint: false } },
+      ]),
+      callTool: jest.fn().mockResolvedValue({
+        content: [{ type: 'text', text: '{"appendedRows":1}' }],
+        isError: false,
+      }),
+    };
+    const checkpointService = { markToolExecuted: jest.fn().mockResolvedValue(undefined) };
+
+    const frontlineEngine = new AutonomousEngine(
+      reactLoop as never,
+      cancellation as never,
+      checkpointPause as never,
+      metrics as never,
+      undefined,
+      supervisor as never,
+      undefined,
+      undefined,
+      toolProvider as never,
+      checkpointService as never,
+    );
+
+    await frontlineEngine.execute({
+      data: {
+        userId: 'user-1',
+        channelId: 'conv-1',
+        conversationId: 'conv-1',
+        workspaceId: 'ws-1',
+        messageId: 'm-1',
+        channelType: 'web',
+        sessionType: 'single',
+      },
+      replyMessageId: 'reply-1',
+      prompt: 'Ghi dữ liệu vào sheet',
+      agents: [{ provider: 'google_sheets', label: 'Google Sheets', description: 'Sheets' }],
+      history: [],
+    });
+
+    expect(metrics.incrementBehaviorSignal).toHaveBeenCalledWith('elicitation_required');
+    expect(checkpointPause.pauseForElicitation).toHaveBeenCalledTimes(1);
+
+    const resumed = await frontlineEngine.resume({
+      id: 'cp-elicit-1',
+      replyMessageId: 'reply-1',
+      userId: 'user-1',
+      botUserId: 'bot-1',
+      channelId: 'conv-1',
+      conversationId: 'conv-1',
+      workspaceId: 'ws-1',
+      channelType: 'web',
+      sessionType: 'single',
+      originalPrompt: 'Ghi dữ liệu vào sheet',
+      pendingTool: {
+        provider: 'google_sheets',
+        name: 'append_row',
+        args: { spreadsheetId: 'sheet-1', sheetName: 'Orders' },
+      },
+      pendingTask: 'Bổ sung tham số',
+      kind: ECheckpointKind.ELICITATION,
+      engineMode: EExecutionEngineMode.AUTONOMOUS,
+      roundsSoFar: [],
+      remainingSteps: [],
+      toolCalls: [],
+      history: [],
+    } as never);
+
+    expect(resumed.content).toBe('Đã ghi xong vào tab Orders.');
+    expect(toolProvider.callTool).toHaveBeenCalledWith(
+      expect.objectContaining({
+        provider: 'google_sheets',
+        name: 'append_row',
+        args: { spreadsheetId: 'sheet-1', sheetName: 'Orders' },
+      }),
+    );
+    expect(checkpointPause.pauseForApproval).not.toHaveBeenCalled();
+    expect(checkpointService.markToolExecuted).toHaveBeenCalledWith({ id: 'cp-elicit-1' });
+  });
+
+  it('TC-09: transitions ELICITATION checkpoint to APPROVAL via pauseForApproval when tool is destructive', async () => {
+    const reactLoop = { run: jest.fn() };
+    const cancellation = { isCancelled: jest.fn().mockResolvedValue(false) };
+    const checkpointPause = {
+      pauseForApproval: jest.fn().mockResolvedValue({ content: '' }),
+      pauseForClarification: jest.fn(),
+    };
+    const metrics = { incrementBehaviorSignal: jest.fn() };
+    const supervisor = {
+      getAvailableAgents: jest.fn().mockResolvedValue([]),
+      decideNextAction: jest.fn(),
+    };
+    const toolProvider = {
+      getTools: jest.fn().mockResolvedValue([
+        { name: 'delete_rows', annotations: { destructiveHint: true } },
+      ]),
+      callTool: jest.fn(),
+    };
+
+    const testEngine = new AutonomousEngine(
+      reactLoop as never,
+      cancellation as never,
+      checkpointPause as never,
+      metrics as never,
+      undefined,
+      supervisor as never,
+      undefined,
+      undefined,
+      toolProvider as never,
+    );
+
+    await testEngine.resume({
+      id: 'cp-elicit-destr',
+      replyMessageId: 'reply-2',
+      userId: 'user-1',
+      botUserId: 'bot-1',
+      channelId: 'conv-1',
+      workspaceId: 'ws-1',
+      channelType: 'web',
+      originalPrompt: 'Xóa dòng cũ',
+      pendingTool: { provider: 'google_sheets', name: 'delete_rows', args: { range: 'A2:Z10' } },
+      pendingTask: 'Bổ sung phạm vi xóa',
+      kind: ECheckpointKind.ELICITATION,
+      engineMode: EExecutionEngineMode.AUTONOMOUS,
+      roundsSoFar: [],
+      remainingSteps: [],
+      toolCalls: [],
+      history: [],
+    } as never);
+
+    expect(checkpointPause.pauseForApproval).toHaveBeenCalledTimes(1);
+    expect(toolProvider.callTool).not.toHaveBeenCalled();
+    expect(reactLoop.run).not.toHaveBeenCalled();
+  });
+
+  it('TC-10 (ReAct resume): resumes pendingTool=null via execute() and pauses at ToolRiskGate if follow-up tool is destructive', async () => {
+    const reactLoop = {
+      run: jest.fn().mockRejectedValueOnce(
+        new ApprovalRequiredError(
+          { provider: 'google_sheets', name: 'append_row', args: { spreadsheetId: 'sheet-xyz' } },
+          'Ghi dữ liệu vào bảng tính',
+          [],
+        ),
+      ),
+    };
+    const cancellation = { isCancelled: jest.fn().mockResolvedValue(false) };
+    const checkpointPause = {
+      pauseForApproval: jest.fn().mockResolvedValue({ content: '' }),
+      pauseForClarification: jest.fn(),
+      pauseForElicitation: jest.fn(),
+    };
+    const metrics = { incrementBehaviorSignal: jest.fn() };
+    const supervisor = {
+      getAvailableAgents: jest.fn().mockResolvedValue([
+        { provider: 'google_sheets', label: 'Google Sheets', description: 'Sheets' },
+      ]),
+      decideNextAction: jest.fn(),
+    };
+
+    const engine = new AutonomousEngine(
+      reactLoop as never,
+      cancellation as never,
+      checkpointPause as never,
+      metrics as never,
+      undefined,
+      supervisor as never,
+    );
+
+    await engine.resume({
+      id: 'cp-llm-react',
+      replyMessageId: 'reply-llm-1',
+      userId: 'user-1',
+      botUserId: 'bot-1',
+      channelId: 'conv-1',
+      workspaceId: 'ws-1',
+      channelType: 'web',
+      originalPrompt: 'Ghi doanh thu vào sheet',
+      pendingTool: null,
+      pendingTask: 'Bổ sung thông tin',
+      kind: ECheckpointKind.ELICITATION,
+      engineMode: EExecutionEngineMode.AUTONOMOUS,
+      elicitationSpec: {
+        message: 'Cho biết spreadsheetId',
+        source: 'llm_prompt',
+        fields: [{ name: 'spreadsheetId', label: 'ID Sheet', type: 'string', required: true }],
+        submittedValues: { spreadsheetId: 'sheet-xyz' },
+      },
+      roundsSoFar: [],
+      remainingSteps: [],
+      toolCalls: [],
+      history: [],
+    } as never);
+
+    expect(reactLoop.run).toHaveBeenCalledWith(
+      expect.objectContaining({
+        prompt: expect.stringContaining('ID Sheet (spreadsheetId): sheet-xyz'),
+      }),
+      undefined,
+    );
+    expect(checkpointPause.pauseForApproval).toHaveBeenCalledTimes(1);
+  });
+
+  it('TC-10 (Supervisor resume): continues Supervisor rounds with submittedValues when pendingTool=null and engineMode=DYNAMIC_SUPERVISOR', async () => {
+    const reactLoop = {
+      run: jest.fn().mockResolvedValueOnce({ answer: 'Đã ghi dòng vào sheet-xyz.', toolCalls: [] }),
+    };
+    const cancellation = { isCancelled: jest.fn().mockResolvedValue(false) };
+    const checkpointPause = {
+      pauseForApproval: jest.fn(),
+      pauseForClarification: jest.fn(),
+      pauseForElicitation: jest.fn(),
+    };
+    const metrics = { incrementBehaviorSignal: jest.fn() };
+    const supervisor = {
+      getAvailableAgents: jest.fn().mockResolvedValue([
+        { provider: 'google_sheets', label: 'Google Sheets', description: 'Sheets' },
+      ]),
+      plan: jest.fn().mockResolvedValueOnce({
+        rationale: 'Đã có spreadsheetId từ form bổ sung',
+        action: 'plan',
+        steps: [{ agent: 'google_sheets', task: 'Ghi dữ liệu vào sheet-xyz' }],
+      }),
+      evaluate: jest.fn().mockResolvedValue(ESupervisorVerdict.DONE),
+      synthesize: jest.fn().mockResolvedValue('Đã ghi thành công vào Google Sheet.'),
+    };
+    const streamSink = {
+      publishStep: jest.fn().mockResolvedValue(undefined),
+      publishFinalAnswer: jest.fn().mockResolvedValue(undefined),
+      emitStep: jest.fn().mockResolvedValue(undefined),
+    };
+    const memoryManager = {
+      buildBudget: jest.fn().mockReturnValue({
+        historyCharBudget: 2000,
+        toolResultCharBudget: 4000,
+      }),
+      getMemories: jest.fn().mockResolvedValue([]),
+      loadMemoryBlock: jest.fn(),
+      buildSynthesisContext: jest.fn(),
+    };
+
+    const engine = new AutonomousEngine(
+      reactLoop as never,
+      cancellation as never,
+      checkpointPause as never,
+      metrics as never,
+      undefined,
+      supervisor as never,
+      streamSink as never,
+      memoryManager as never,
+    );
+
+    const resumed = await engine.resume({
+      id: 'cp-llm-sup',
+      replyMessageId: 'reply-sup-1',
+      userId: 'user-1',
+      botUserId: 'bot-1',
+      channelId: 'conv-1',
+      workspaceId: 'ws-1',
+      channelType: 'web',
+      originalPrompt: 'Ghi doanh thu vào sheet',
+      pendingTool: null,
+      pendingTask: 'Bổ sung thông tin',
+      kind: ECheckpointKind.ELICITATION,
+      engineMode: EExecutionEngineMode.DYNAMIC_SUPERVISOR,
+      elicitationSpec: {
+        message: 'Cho biết spreadsheetId',
+        source: 'llm_prompt',
+        fields: [{ name: 'spreadsheetId', label: 'ID Sheet', type: 'string', required: true }],
+        submittedValues: { spreadsheetId: 'sheet-xyz' },
+      },
+      roundsSoFar: [],
+      remainingSteps: [],
+      toolCalls: [],
+      history: [],
+    } as never);
+
+    expect(supervisor.plan).toHaveBeenCalled();
+    expect(supervisor.plan.mock.calls[0][0]).toContain(
+      'ID Sheet (spreadsheetId): sheet-xyz',
+    );
+    expect(reactLoop.run).toHaveBeenCalledTimes(1);
+    expect(resumed.content).toBe('Đã ghi dòng vào sheet-xyz.');
+  });
+
+  it('TC-07 (AC-13): omits empty steps when Frontline ReAct pauses with 0 toolCalls and uses SINGLE_AGENT_DISPLAY_PERSONA when tools ran', async () => {
+    const reactLoop = { run: jest.fn() };
+    const cancellation = { isCancelled: jest.fn().mockResolvedValue(false) };
+    const checkpointPause = {
+      pauseForApproval: jest.fn(),
+      pauseForClarification: jest.fn(),
+      pauseForElicitation: jest.fn().mockResolvedValueOnce({ content: '', toolCalls: [] }),
+    };
+    const metrics = { incrementBehaviorSignal: jest.fn() };
+    const localEngine = new AutonomousEngine(
+      reactLoop as never,
+      cancellation as never,
+      checkpointPause as never,
+      metrics as never,
+    );
+    const reactCtx: EngineExecutionContext = {
+      data: { userId: 'user-1', channelId: 'conv-1', conversationId: 'conv-1', messageId: 'msg-tc07' },
+      replyMessageId: 'reply-tc07',
+      prompt: 'Ghi vào Google Sheet',
+      agents: [],
+      history: [],
+    };
+    reactLoop.run.mockRejectedValueOnce(
+      new ElicitationRequiredError(
+        {
+          provider: 'native',
+          toolName: 'request_user_input',
+          args: {},
+          spec: {
+            message: 'Nhập spreadsheetId',
+            source: 'llm_prompt',
+            fields: [{ name: 'spreadsheetId', label: 'ID', type: 'string', required: true }],
+          },
+        },
+        [],
+      ),
+    );
+
+    const emptyPauseResult = await localEngine.execute(reactCtx);
+    expect(emptyPauseResult.steps).toBeUndefined();
+
+    reactLoop.run.mockResolvedValueOnce({
+      answer: 'Đã đọc xong sheet.',
+      toolCalls: [{ tool: 'google_sheets.read_range', status: 'success' }],
+    });
+
+    const executedResult = await localEngine.execute({ ...reactCtx, prompt: 'Đọc sheet A1' });
+    expect(executedResult.steps).toEqual([
+      expect.objectContaining({
+        persona: SINGLE_AGENT_DISPLAY_PERSONA,
+        toolCalls: [{ tool: 'google_sheets.read_range', status: 'success' }],
+      }),
+    ]);
   });
 });

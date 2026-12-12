@@ -1,5 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { ChatHistoryTurnDto } from '../../../contracts/dtos/message-client.dto';
+import type { ElicitationSpec } from '../../../contracts/engine/elicitation.types';
 
 export interface IPendingApprovalDto {
   messageId: string;
@@ -7,6 +8,7 @@ export interface IPendingApprovalDto {
   preview?: unknown;
   friendlySummary?: string;
   kind?: string;
+  elicitationSpec?: ElicitationSpec;
   candidates?: Array<{
     provider?: string;
     id?: string;

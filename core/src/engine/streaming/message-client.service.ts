@@ -105,9 +105,11 @@ export class MessageClientService implements IMessageSink {
   }
 
   async updateMessage(dto: UpdateOrchestrationMessageRequestDto): Promise<void> {
+    const existing = this.messages.get(dto.id);
+    if (dto.content === undefined) return;
+
     const text = typeof dto.content === 'string' ? dto.content : JSON.stringify(dto.content);
     const isText = typeof dto.content === 'string';
-    const existing = this.messages.get(dto.id);
     const convId =
       dto.conversationId ?? dto.channelId ?? existing?.conversationId ?? DEFAULT_CONVERSATION;
 
@@ -138,9 +140,9 @@ export class MessageClientService implements IMessageSink {
   async tryUpdateMessage(dto: UpdateOrchestrationMessageRequestDto): Promise<void> {
     try {
       await this.updateMessage(dto);
-    } catch (error: any) {
+    } catch (error: unknown) {
       this.logger.error(
-        `tryUpdateMessage() failed for message ${dto.id}: ${error?.message}`,
+        `tryUpdateMessage() failed for message ${dto.id}: ${(error as Error)?.message}`,
       );
     }
   }
@@ -170,8 +172,8 @@ export class MessageClientService implements IMessageSink {
     for (const listener of this.listeners) {
       try {
         listener(event);
-      } catch (error: any) {
-        this.logger.warn(`Message listener error: ${error?.message}`);
+      } catch (error: unknown) {
+        this.logger.warn(`Message listener error: ${(error as Error)?.message}`);
       }
     }
   }

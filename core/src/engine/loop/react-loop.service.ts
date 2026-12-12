@@ -5,6 +5,8 @@ import {
   EAgentStreamStepType,
   EAgentStreamStepKind,
   NATIVE_TOOL_PROVIDER,
+  USER_INPUT_ELICITATION_TOOL_NAME,
+  REACT_USER_INPUT_ELICITATION_GUIDANCE,
 } from '@agent/core/constants';
 import {
   RunReactLoopRequestDto,
@@ -267,12 +269,19 @@ export class ReactLoopService {
         .catch(() => {});
     }
 
+    const hasUserInputTool = effectiveTools.some(
+      (t) => t.name === USER_INPUT_ELICITATION_TOOL_NAME,
+    );
+    const elicitationGuidance = hasUserInputTool
+      ? REACT_USER_INPUT_ELICITATION_GUIDANCE
+      : '';
     // Đặt phần tĩnh (systemInstruction + skill playbook) ở đầu và phần động (runtimeContext) ở cuối
     // để tối đa tỷ lệ prefix cache hit across turns trên DeepSeek/OpenAI/Gemini.
     const runtimeContextPrompt = buildRuntimeContextPrompt(dto.runtimeContext);
     const fullSystemInstruction = [
       systemInstruction,
       skillResolution.text,
+      elicitationGuidance,
       runtimeContextPrompt,
     ]
       .filter((part) => Boolean(part && part.trim()))

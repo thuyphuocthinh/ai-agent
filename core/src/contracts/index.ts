@@ -18,6 +18,8 @@ export * from './engine/decision-classifier.interface';
 export * from './engine/clarification.types';
 export * from './engine/clarification-required.error';
 export * from './engine/auth-required.types';
+export * from './engine/elicitation.types';
+export * from './engine/elicitation-required.error';
 export * from './tools/tool-compression.types';
 export * from './engine/sub-agent-spawner.interface';
 export * from './engine/pipeline-chaining.interface';

@@ -7,13 +7,17 @@ import {
 import { abortableSleep } from '../../common/async/abortable-sleep.util';
 import { parsePositiveIntEnv } from '../../common/env.util';
 import {
+  advanceTelegramElicitationStep,
   parseTelegramAllowedChatIds,
   resolveTelegramPrompt,
   TELEGRAM_CALLBACK_RESOLVERS,
 } from '../../common/text/telegram-message.util';
+import { EApprovalAction } from '@agent/core/constants';
 import type {
   TelegramCallbackQuery,
+  TelegramCommandHandler,
   TelegramMessage,
+  TelegramPendingApproval,
   TelegramUpdate,
 } from '../../contracts';
 import { TelegramBotApiClient } from '../../infrastructure/channels/telegram/telegram-bot-api.client';
@@ -23,8 +27,6 @@ import { TelegramTurnStreamer } from './telegram/telegram-turn-streamer.service'
 
 const POLL_TIMEOUT_SEC = 25;
 const POLL_ERROR_BACKOFF_MS = 2000;
-
-type TelegramCommandHandler = (botToken: string, chatId: number) => Promise<void>;
 
 /**
  * Điều phối vòng đời long-polling và luồng hội thoại/HITL cho kênh Telegram.
@@ -63,6 +65,7 @@ export class TelegramBotService implements OnModuleInit, OnModuleDestroy {
         '/new',
         async (botToken, chatId) => {
           this.chatSessions.delete(chatId);
+          this.streamer.clearActiveTextElicitation(chatId);
           await this.telegramApi.sendMessage(botToken, chatId, '🆕 Đã tạo phiên mới.');
         },
       ],
@@ -180,6 +183,18 @@ export class TelegramBotService implements OnModuleInit, OnModuleDestroy {
       return;
     }
 
+    const activeElicitation = this.streamer.getActiveTextElicitation(chatId);
+    if (activeElicitation && rawText) {
+      await this.handleElicitationTextReply(
+        botToken,
+        chatId,
+        rawText,
+        activeElicitation.token,
+        activeElicitation.pending,
+      );
+      return;
+    }
+
     const staged = await this.attachments.stageMessageAttachments(botToken, msg);
     if (staged.unsupportedError) {
       await this.telegramApi.sendMessage(botToken, chatId, `⚠️ ${staged.unsupportedError}`);
@@ -208,6 +223,51 @@ export class TelegramBotService implements OnModuleInit, OnModuleDestroy {
       this.chatSessions.set(chatId, turn.sessionId);
       return turn;
     });
+  }
+
+  private async handleElicitationTextReply(
+    botToken: string,
+    chatId: number,
+    rawText: string,
+    token: string,
+    pending: TelegramPendingApproval,
+  ): Promise<void> {
+    const spec = pending.elicitationSpec;
+    if (!spec) {
+      this.streamer.consumePendingApproval(token, chatId);
+      return;
+    }
+    const outcome = advanceTelegramElicitationStep(
+      spec,
+      pending.currentElicitationFieldIndex ?? 0,
+      pending.collectedElicitationArgs ?? {},
+      rawText,
+    );
+    if (outcome.status === 'invalid') {
+      await this.telegramApi.sendMessage(botToken, chatId, outcome.replyText);
+      return;
+    }
+    pending.collectedElicitationArgs = outcome.collectedArgs;
+    if (outcome.status === 'next') {
+      pending.currentElicitationFieldIndex = outcome.nextIndex;
+      await this.telegramApi.sendMessage(botToken, chatId, outcome.replyText);
+      return;
+    }
+
+    this.streamer.consumePendingApproval(token, chatId);
+    const statusMsg = await this.telegramApi.sendMessage(
+      botToken,
+      chatId,
+      '⏳ Đã nhận đủ thông tin, đang chạy tiếp...',
+    );
+    await this.executeTurnAndDeliver(botToken, chatId, statusMsg.message_id, () =>
+      this.chatService.approve({
+        sessionId: pending.sessionId,
+        messageId: pending.messageId,
+        action: EApprovalAction.ELICIT,
+        editedArgs: outcome.collectedArgs,
+      }),
+    );
   }
 
   private async handleCallbackQuery(
@@ -248,12 +308,13 @@ export class TelegramBotService implements OnModuleInit, OnModuleDestroy {
 
     const statusMsg = await this.telegramApi.sendMessage(botToken, chatId, '⏳ Đang chạy tiếp...');
     await this.executeTurnAndDeliver(botToken, chatId, statusMsg.message_id, () =>
-      this.chatService.approve(
-        pending.sessionId,
-        pending.messageId,
-        resolved.action,
-        resolved.selectedCandidateId,
-      ),
+      this.chatService.approve({
+        sessionId: pending.sessionId,
+        messageId: pending.messageId,
+        action: resolved.action,
+        selectedProvider: resolved.selectedCandidateId,
+        editedArgs: resolved.editedArgs,
+      }),
     );
   }
 

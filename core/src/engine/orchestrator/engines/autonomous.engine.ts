@@ -7,6 +7,7 @@ import {
   NATIVE_UTILITY_AGENT_DESCRIPTION,
   CONV_ARTIFACT_READ_TOOL_NAME,
   HISTORY_SEARCH_TOOL_NAME,
+  SINGLE_AGENT_DISPLAY_PERSONA,
 } from '@agent/core/constants';
 import {
   IExecutionEngine,
@@ -52,8 +53,12 @@ import {
   buildApprovedToolFailureMessage,
   buildAuthResumedPrompt,
   buildClarifiedPrompt,
+  buildElicitationFollowUpPrompt,
+  buildLlmElicitationResumePrompt,
+  formatElicitationPauseTarget,
 } from './utils/engine-prompt.util';
 import { ClarificationRequiredError } from '../../../contracts/engine/clarification-required.error';
+import { ElicitationRequiredError } from '../../../contracts/engine/elicitation-required.error';
 import { IClarificationCandidate } from '../../../contracts';
 import {
   AvailableAgentDto,
@@ -71,7 +76,10 @@ import {
 } from '../../../contracts';
 import { CheckpointResponseDto } from '../../../contracts/dtos/checkpoint.dto';
 import { CheckpointService } from '../../hitl/checkpoint.service';
-import { executeApprovedTool } from '../../hitl/utils/approved-tool-execution.util';
+import {
+  executeApprovedTool,
+  isPendingToolDestructive,
+} from '../../hitl/utils/approved-tool-execution.util';
 import { MemoryManagerService } from '../../../memory/memory-manager.service';
 import { TurnResolverRun } from '../turn/turn-resolver-run';
 import { TurnResolverRunOptions } from '../turn/turn-resolver.interface';
@@ -311,7 +319,6 @@ export class AutonomousEngine implements IExecutionEngine {
         );
         return this.pauseForClarification(
           context,
-          connectedProviders,
           result.clarificationRequired.question,
           result.clarificationRequired.candidates,
           result.toolCalls,
@@ -322,11 +329,14 @@ export class AutonomousEngine implements IExecutionEngine {
         (context.metadata?.priorToolCalls as ToolCallTraceDto[]) ?? [];
       const allToolCalls = [...priorToolCalls, ...result.toolCalls];
 
+      if (allToolCalls.length === 0) {
+        return buildAnswer(result.answer, allToolCalls);
+      }
       return buildAnswer(result.answer, allToolCalls, [
-        this.buildAgentStep(prompt, connectedProviders, allToolCalls, result.answer),
+        this.buildAgentStep(prompt, allToolCalls, result.answer),
       ]);
     } catch (error) {
-      return this.handleExecuteError(error, context, connectedProviders);
+      return this.handleExecuteError(error, context);
     }
   }
 
@@ -486,7 +496,6 @@ export class AutonomousEngine implements IExecutionEngine {
   private async handleExecuteError(
     error: unknown,
     context: EngineExecutionContext,
-    connectedProviders: string[],
   ): Promise<AnswerResult> {
     if (error instanceof TurnCancelledError) throw error;
 
@@ -499,7 +508,6 @@ export class AutonomousEngine implements IExecutionEngine {
       );
       return this.pauseForClarification(
         context,
-        connectedProviders,
         error.question,
         error.candidates,
         [...priorToolCalls, ...(error.toolCalls ?? [])],
@@ -510,14 +518,22 @@ export class AutonomousEngine implements IExecutionEngine {
       this.logger.warn(
         `[AutonomousEngine] Tạm dừng chờ HITL approval cho tool "${error.pendingTool.name}"`,
       );
-      return this.pauseForApproval(context, connectedProviders, error, priorToolCalls);
+      return this.pauseForApproval(context, error, priorToolCalls);
     }
 
     if (error instanceof AuthRequiredError) {
       this.logger.warn(
         `[AutonomousEngine] Tạm dừng chờ OAuth cho provider "${error.authRequest.provider}" (tool "${error.authRequest.toolName}")`,
       );
-      return this.pauseForAuth(context, connectedProviders, error, priorToolCalls);
+      return this.pauseForAuth(context, error, priorToolCalls);
+    }
+
+    if (error instanceof ElicitationRequiredError) {
+      const target = formatElicitationPauseTarget(error.elicitationRequest);
+      this.logger.warn(
+        `[AutonomousEngine] Tạm dừng chờ bổ sung tham số (${target})`,
+      );
+      return this.pauseForElicitation(context, error, priorToolCalls);
     }
 
     this.logger.error(
@@ -528,7 +544,6 @@ export class AutonomousEngine implements IExecutionEngine {
 
   private async pauseForClarification(
     context: EngineExecutionContext,
-    connectedProviders: string[],
     question: string,
     rawCandidates: readonly IClarificationCandidate[],
     toolCalls: ToolCallTraceDto[],
@@ -552,12 +567,11 @@ export class AutonomousEngine implements IExecutionEngine {
       [],
       EExecutionEngineMode.AUTONOMOUS,
     );
-    return this.withAgentStep(paused, prompt, connectedProviders, toolCalls);
+    return this.withAgentStep(paused, prompt, toolCalls);
   }
 
   private async pauseForApproval(
     context: EngineExecutionContext,
-    connectedProviders: string[],
     error: ApprovalRequiredError,
     priorToolCalls: ToolCallTraceDto[],
   ): Promise<AnswerResult> {
@@ -582,12 +596,11 @@ export class AutonomousEngine implements IExecutionEngine {
       [],
       EExecutionEngineMode.AUTONOMOUS,
     );
-    return this.withAgentStep(paused, prompt, connectedProviders, toolCalls);
+    return this.withAgentStep(paused, prompt, toolCalls);
   }
 
   private async pauseForAuth(
     context: EngineExecutionContext,
-    connectedProviders: string[],
     error: AuthRequiredError,
     priorToolCalls: ToolCallTraceDto[],
   ): Promise<AnswerResult> {
@@ -604,36 +617,61 @@ export class AutonomousEngine implements IExecutionEngine {
       [],
       EExecutionEngineMode.AUTONOMOUS,
     );
-    return this.withAgentStep(paused, prompt, connectedProviders, toolCalls);
+    return this.withAgentStep(paused, prompt, toolCalls);
+  }
+
+  private async pauseForElicitation(
+    context: EngineExecutionContext,
+    error: ElicitationRequiredError,
+    priorToolCalls: ToolCallTraceDto[],
+  ): Promise<AnswerResult> {
+    const { data, prompt, history } = context;
+    this.metrics.incrementBehaviorSignal('elicitation_required');
+    const toolCalls = [...priorToolCalls, ...(error.toolCalls ?? [])];
+    const paused = await this.checkpointPause.pauseForElicitation(
+      data,
+      prompt,
+      [],
+      toolCalls,
+      history,
+      error.elicitationRequest,
+      [],
+      EExecutionEngineMode.AUTONOMOUS,
+    );
+    return this.withAgentStep(paused, prompt, toolCalls);
   }
 
   private withAgentStep(
     paused: AnswerResult,
     prompt: string,
-    connectedProviders: string[],
     toolCalls: ToolCallTraceDto[],
   ): AnswerResult {
+    if (toolCalls.length === 0 && !paused.content?.trim()) {
+      return buildAnswer(paused.content, toolCalls);
+    }
     return buildAnswer(paused.content, toolCalls, [
-      this.buildAgentStep(prompt, connectedProviders, toolCalls),
+      this.buildAgentStep(prompt, toolCalls),
     ]);
   }
 
   private buildAgentStep(
     prompt: string,
-    connectedProviders: string[],
     toolCalls: ToolCallTraceDto[],
     result?: string,
   ): ExecutedStepDto {
-    return {
+    const step: ExecutedStepDto = {
       agent: this.id,
       task: prompt,
       persona: {
-        role: this.name,
-        goal: `Thực thi thích ứng tự trị đa công cụ (${connectedProviders.join(', ') || 'compute'})`,
+        role: SINGLE_AGENT_DISPLAY_PERSONA.role,
+        goal: SINGLE_AGENT_DISPLAY_PERSONA.goal,
       },
       toolCalls,
-      ...(result !== undefined ? { result } : {}),
     };
+    if (result !== undefined) {
+      step.result = result;
+    }
+    return step;
   }
 
   // ==========================================
@@ -727,6 +765,10 @@ export class AutonomousEngine implements IExecutionEngine {
       return this.resumeReActAuth(checkpoint, agents, options);
     }
 
+    if (checkpoint.kind === ECheckpointKind.ELICITATION) {
+      return this.resumeReActElicitation(checkpoint, agents, options);
+    }
+
     throw new Error(`[AutonomousEngine] Không hỗ trợ checkpoint kind=${checkpoint.kind}`);
   }
 
@@ -776,7 +818,68 @@ export class AutonomousEngine implements IExecutionEngine {
       );
     }
 
-    // Approval resume
+    if (checkpoint.kind === ECheckpointKind.ELICITATION) {
+      return this.resumeSupervisorElicitation(checkpoint, agents, triggerData);
+    }
+
+    return this.executeSupervisorApprovedTool(checkpoint, agents, triggerData);
+  }
+
+  private async resumeSupervisorElicitation(
+    checkpoint: CheckpointResponseDto,
+    agents: AvailableAgentDto[],
+    triggerData: EngineExecutionContext['data'],
+  ): Promise<AnswerResult> {
+    if (!checkpoint.pendingTool) {
+      return this.continueSupervisorRounds(
+        triggerData,
+        checkpoint.replyMessageId,
+        buildLlmElicitationResumePrompt(checkpoint),
+        agents,
+        checkpoint.history,
+        checkpoint.roundsSoFar,
+        checkpoint.toolCalls ?? [],
+        undefined,
+        undefined,
+      );
+    }
+    const destructive = await isPendingToolDestructive(
+      this.toolProvider,
+      checkpoint.pendingTool,
+      checkpoint.userId,
+      checkpoint.workspaceId,
+    );
+    if (destructive) {
+      return this.pauseSupervisorForDestructiveTool(checkpoint, triggerData);
+    }
+    return this.executeSupervisorApprovedTool(checkpoint, agents, triggerData);
+  }
+
+  private pauseSupervisorForDestructiveTool(
+    checkpoint: CheckpointResponseDto,
+    triggerData: EngineExecutionContext['data'],
+  ): Promise<AnswerResult> {
+    return this.checkpointPause.pauseForApproval(
+      triggerData,
+      checkpoint.originalPrompt,
+      checkpoint.roundsSoFar,
+      checkpoint.toolCalls ?? [],
+      checkpoint.history,
+      {
+        approvalRequired: checkpoint.pendingTool!,
+        task: checkpoint.pendingTask,
+        toolCalls: checkpoint.toolCalls ?? [],
+      },
+      checkpoint.remainingSteps,
+      checkpoint.engineMode,
+    );
+  }
+
+  private async executeSupervisorApprovedTool(
+    checkpoint: CheckpointResponseDto,
+    agents: AvailableAgentDto[],
+    triggerData: EngineExecutionContext['data'],
+  ): Promise<AnswerResult> {
     const pendingTool = checkpoint.pendingTool!;
     const { resultText, isError } = await executeApprovedTool(
       {
@@ -846,6 +949,89 @@ export class AutonomousEngine implements IExecutionEngine {
       },
     };
 
+    return this.execute(context);
+  }
+
+  private async resumeReActElicitation(
+    checkpoint: CheckpointResponseDto,
+    agents: AvailableAgentDto[],
+    options?: EngineResumeOptions,
+  ): Promise<AnswerResult> {
+    const triggerData = this.buildResumedTriggerData(checkpoint, options);
+    const pendingTool = checkpoint.pendingTool;
+    if (!pendingTool) {
+      return this.execute({
+        data: triggerData,
+        replyMessageId: checkpoint.replyMessageId,
+        prompt: buildLlmElicitationResumePrompt(checkpoint),
+        agents,
+        history: checkpoint.history,
+        metadata: { priorToolCalls: checkpoint.toolCalls ?? [] },
+      });
+    }
+    if (!this.toolProvider) {
+      throw new Error(
+        '[AutonomousEngine] Checkpoint elicitation thiếu pendingTool hoặc toolProvider',
+      );
+    }
+
+    const destructive = await isPendingToolDestructive(
+      this.toolProvider,
+      pendingTool,
+      checkpoint.userId,
+      checkpoint.workspaceId,
+    );
+    if (destructive) {
+      return this.checkpointPause.pauseForApproval(
+        triggerData,
+        checkpoint.originalPrompt,
+        [],
+        checkpoint.toolCalls ?? [],
+        checkpoint.history,
+        {
+          approvalRequired: pendingTool,
+          task: checkpoint.pendingTask,
+          toolCalls: checkpoint.toolCalls ?? [],
+        },
+        [],
+        EExecutionEngineMode.AUTONOMOUS,
+      );
+    }
+
+    const markToolExecuted = this.checkpointService
+      ? (dto: { id: string }) => this.checkpointService!.markToolExecuted(dto)
+      : undefined;
+    const { resultText, isError, trace } = await executeApprovedTool(
+      { toolProvider: this.toolProvider, markToolExecuted },
+      checkpoint,
+      pendingTool,
+    );
+    if (isError) {
+      return buildAnswer(
+        buildApprovedToolFailureMessage(pendingTool.name, resultText),
+        [],
+      );
+    }
+
+    const priorToolCalls: ToolCallTraceDto[] = [
+      ...(checkpoint.toolCalls ?? []),
+      trace,
+    ];
+    const followUpPrompt = buildElicitationFollowUpPrompt({
+      originalPrompt: checkpoint.originalPrompt,
+      provider: pendingTool.provider,
+      toolName: pendingTool.name,
+      resultText,
+      priorToolCalls: checkpoint.toolCalls ?? [],
+    });
+    const context: EngineExecutionContext = {
+      data: triggerData,
+      replyMessageId: checkpoint.replyMessageId,
+      prompt: followUpPrompt,
+      agents,
+      history: checkpoint.history,
+      metadata: { priorToolCalls },
+    };
     return this.execute(context);
   }
 

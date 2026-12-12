@@ -127,6 +127,44 @@ describe('RunsService', () => {
     );
   });
 
+  it('TC-13: transitions to awaiting_elicitation and emits run.elicitation_required when stream pauses for ELICITATION', async () => {
+    const elicitationSpec = {
+      message: 'Nhập tên tab',
+      source: 'schema' as const,
+      fields: [{ name: 'sheetName', label: 'Tên tab', type: 'string' as const, required: true }],
+    };
+    chatService.chat.mockResolvedValueOnce(
+      createTurnStream([
+        {
+          type: EVercelStreamChunkType.DATA_APPROVAL,
+          data: {
+            messageId: 'elicit-msg-1',
+            kind: ECheckpointKind.ELICITATION,
+            elicitationSpec,
+          },
+        },
+      ]),
+    );
+
+    const run = await service.enqueue({
+      prompt: 'Ghi dữ liệu vào sheet',
+      callbackUrl: 'https://hooks.example.com/elicit',
+    });
+
+    await new Promise((r) => setImmediate(r));
+    await new Promise((r) => setImmediate(r));
+
+    const updated = service.getRun(run.runId);
+    expect(updated.status).toBe('awaiting_elicitation');
+    expect(webhookDispatcher.dispatch).toHaveBeenCalledWith(
+      'https://hooks.example.com/elicit',
+      expect.objectContaining({
+        event: 'run.elicitation_required',
+        status: 'awaiting_elicitation',
+      }),
+    );
+  });
+
   it('delivers via TelegramTurnStreamer when notifyTelegramChatId and TELEGRAM_BOT_TOKEN are set', async () => {
     process.env.TELEGRAM_BOT_TOKEN = 'tg-token-123';
     chatService.chat.mockResolvedValueOnce(createTurnStream([]));

@@ -3,6 +3,7 @@ export type HeadlessRunStatus =
   | 'running'
   | 'awaiting_approval'
   | 'awaiting_auth'
+  | 'awaiting_elicitation'
   | 'completed'
   | 'failed';
 
@@ -10,7 +11,8 @@ export type HeadlessWebhookEventType =
   | 'run.completed'
   | 'run.failed'
   | 'run.approval_required'
-  | 'run.auth_required';
+  | 'run.auth_required'
+  | 'run.elicitation_required';
 
 export interface HeadlessRunRecord {
   runId: string;
@@ -35,4 +37,11 @@ export interface HeadlessRunWebhookPayload {
   text?: string;
   error?: string;
   timestamp: string;
+}
+
+export interface StreamDeliveryOutcome {
+  status: HeadlessRunStatus;
+  webhookEvent: HeadlessWebhookEventType;
+  text?: string;
+  error?: string;
 }

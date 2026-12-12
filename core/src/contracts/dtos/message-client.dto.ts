@@ -22,6 +22,7 @@ export interface IMessageToolCallItem {
   status: EStepExecutionStatus;
   resultPreview?: string;
   argsPreview?: string;
+  friendlySummary?: string;
 }
 
 export class ExecutedStepDto {
@@ -43,17 +44,27 @@ export interface TurnRoutingDto {
   label?: string;
 }
 
+export type HitlOutcomeStatus = 'submitted' | 'approved' | 'rejected';
+
+export interface HitlOutcomeDto {
+  status: HitlOutcomeStatus;
+  submittedValues?: Record<string, unknown>;
+  selectedCandidate?: string;
+}
+
 export class UpdateOrchestrationMessageRequestDto {
   id: string;
   userId?: string;
   // object — Giai đoạn 3 (HITL) cần re-send content dạng object khi update
   // message "approval_request" kèm toolCalls (xem pauseForApproval()).
-  content: string | Record<string, unknown>;
+  // Optional khi chỉ cập nhật metadata (VD hitlOutcome lúc claim checkpoint).
+  content?: string | Record<string, unknown>;
   toolCalls?: IMessageToolCallItem[];
   steps?: ExecutedStepDto[];
   persona?: PersonaDto;
   personas?: PersonaDto[];
   routing?: TurnRoutingDto;
+  hitlOutcome?: HitlOutcomeDto;
   // Optional: ghi nhớ channel_memory / conversation_memory
   channelId?: string;
   conversationId?: string;
