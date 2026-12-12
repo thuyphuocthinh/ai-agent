@@ -10,7 +10,19 @@ import { CachedService } from '../../infrastructure/redis/cached.service';
 import { McpAuthClientService } from '../../infrastructure/tools/mcp/mcp-auth-client.service';
 import { McpCatalogClientService } from '../../infrastructure/tools/mcp/mcp-catalog-client.service';
 import { DynamicProviderService } from '../../infrastructure/tools/dynamic/dynamic-provider.service';
+import { McpProviderCatalogItem } from '../../contracts/tools/mcp-catalog.interface';
 import { buildDynamicAgentDescription } from '../supervisor/utils/supervisor-guidance-prompt.util';
+
+const GENERIC_PROVIDER_TOKENS = new Set([
+  'google',
+  'api',
+  'mcp',
+  'tool',
+  'tools',
+  'ops',
+  'app',
+  'service',
+]);
 
 /**
  * AgentDiscoveryService
@@ -74,12 +86,48 @@ export class AgentDiscoveryService {
   }
 
   /**
+   * Trả về các OAuth2 provider CHƯA kết nối nhưng được nhắc tới trong prompt
+   * để LLM thấy schema tool, chạm ProviderPreflightGuard và dừng ở checkpoint AUTH_REQUIRED.
+   */
+  async resolvePromptMentionedUnconnectedAgents(
+    userId: string,
+    prompt: string,
+    existingAgents: readonly AvailableAgentDto[],
+    workspaceId?: string,
+  ): Promise<AvailableAgentDto[]> {
+    const normalizedPrompt = prompt.trim().toLowerCase();
+    if (!normalizedPrompt) return [];
+
+    const existingSet = new Set(existingAgents.map((a) => a.provider));
+    const cacheKey = CACHE.AGENTS.KEYS.UNCONNECTED_OAUTH(
+      userId,
+      workspaceId ?? 'default',
+    );
+    const unconnected = await this.cachedService.getOrSetDetail<
+      AvailableAgentDto[]
+    >(cacheKey, CACHE.AGENTS.SETTINGS.AVAILABLE_TTL, () =>
+      this.fetchUnconnectedOAuthCatalog(userId),
+    );
+
+    return unconnected.filter(
+      (candidate) =>
+        !existingSet.has(candidate.provider) &&
+        this.matchesPromptCandidate(normalizedPrompt, candidate),
+    );
+  }
+
+  /**
    * Xóa cache agent khi có sự kiện kết nối/ngắt kết nối provider mới
    */
   async invalidateCache(userId: string, workspaceId?: string): Promise<void> {
-    const cacheKey = CACHE.AGENTS.KEYS.AVAILABLE(userId, workspaceId ?? 'default');
-    await this.cachedService.invalidateDetail(cacheKey);
-    this.logger.log(`Đã xóa cache agents cho user ${userId} (workspace=${workspaceId ?? 'default'})`);
+    const ws = workspaceId ?? 'default';
+    await Promise.all([
+      this.cachedService.invalidateDetail(CACHE.AGENTS.KEYS.AVAILABLE(userId, ws)),
+      this.cachedService.invalidateDetail(
+        CACHE.AGENTS.KEYS.UNCONNECTED_OAUTH(userId, ws),
+      ),
+    ]);
+    this.logger.log(`Đã xóa cache agents cho user ${userId} (workspace=${ws})`);
   }
 
   private async fetchAgentsFromSources(
@@ -97,23 +145,9 @@ export class AgentDiscoveryService {
       .filter(
         (status) =>
           status.is_connected &&
-          (AGENT_REGISTRY[status.provider_id]?.endpoint ||
-            catalogMap.has(status.provider_id)),
+          this.hasProviderEndpointOrCatalog(status.provider_id, catalogMap),
       )
-      .map((status) => {
-        const catalogEntry = catalogMap.get(status.provider_id);
-        return {
-          provider: status.provider_id,
-          label:
-            catalogEntry?.label ||
-            AGENT_REGISTRY[status.provider_id]?.label ||
-            status.provider_id,
-          description:
-            catalogEntry?.description ||
-            PROVIDER_DESCRIPTIONS[status.provider_id] ||
-            '',
-        };
-      });
+      .map((status) => this.buildCatalogAgentDto(status.provider_id, catalogMap));
 
     // 2. Dynamic OpenAPI Agents
     const dynamicAgents: AvailableAgentDto[] = dynamicEntities.map((entity) => ({
@@ -128,6 +162,80 @@ export class AgentDiscoveryService {
     const systemAgents = this.getSystemAgents(catalogMap);
 
     return [...staticAgents, ...systemAgents, ...dynamicAgents];
+  }
+
+  private async fetchUnconnectedOAuthCatalog(
+    userId: string,
+  ): Promise<AvailableAgentDto[]> {
+    const [statuses, catalogMap] = await Promise.all([
+      this.mcpAuthClient.getConnectionStatus(userId),
+      this.catalogClient.getProviderMap(),
+    ]);
+
+    const connectedIds = new Set(
+      statuses.filter((s) => s.is_connected).map((s) => s.provider_id),
+    );
+    const candidateIds = new Set<string>();
+
+    for (const status of statuses) {
+      if (
+        !status.is_connected &&
+        this.hasProviderEndpointOrCatalog(status.provider_id, catalogMap)
+      ) {
+        candidateIds.add(status.provider_id);
+      }
+    }
+    for (const [id, entry] of catalogMap.entries()) {
+      if (!connectedIds.has(id) && entry.authType === 'oauth2') {
+        candidateIds.add(id);
+      }
+    }
+
+    return Array.from(candidateIds).map((providerId) => ({
+      ...this.buildCatalogAgentDto(providerId, catalogMap),
+      connected: false,
+    }));
+  }
+
+  private hasProviderEndpointOrCatalog(
+    providerId: string,
+    catalogMap: ReadonlyMap<string, McpProviderCatalogItem>,
+  ): boolean {
+    return Boolean(
+      AGENT_REGISTRY[providerId]?.endpoint || catalogMap.has(providerId),
+    );
+  }
+
+  private buildCatalogAgentDto(
+    providerId: string,
+    catalogMap: ReadonlyMap<string, McpProviderCatalogItem>,
+  ): AvailableAgentDto {
+    const catalogEntry = catalogMap.get(providerId);
+    return {
+      provider: providerId,
+      label:
+        catalogEntry?.label || AGENT_REGISTRY[providerId]?.label || providerId,
+      description:
+        catalogEntry?.description || PROVIDER_DESCRIPTIONS[providerId] || '',
+    };
+  }
+
+  private matchesPromptCandidate(
+    normalizedPrompt: string,
+    candidate: AvailableAgentDto,
+  ): boolean {
+    const rawTokens = [
+      ...candidate.provider.toLowerCase().split(/[_-]+/),
+      ...candidate.label.toLowerCase().split(/\s+/),
+    ];
+    const distinguishingTokens = new Set(
+      rawTokens.filter(
+        (token) => token.length >= 3 && !GENERIC_PROVIDER_TOKENS.has(token),
+      ),
+    );
+    return Array.from(distinguishingTokens).some((token) =>
+      normalizedPrompt.includes(token),
+    );
   }
 
   private async resolveDelegatedAgents(

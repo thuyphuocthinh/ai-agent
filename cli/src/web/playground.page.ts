@@ -2507,9 +2507,10 @@ export const PLAYGROUND_HTML = /* html */ `<!doctype html>
     }
 
     var header = el('div', 'approval-header');
+    var isAuthRequired = data.kind === 'auth_required';
     var title = data.friendlySummary || ('Action requires confirmation: ' + (tool.provider || '') + '.' + (tool.name || ''));
     header.appendChild(el('div', 'approval-title', title));
-    header.appendChild(el('span', 'approval-badge', 'Write Guard'));
+    header.appendChild(el('span', 'approval-badge', isAuthRequired ? 'OAuth2 Required' : 'Write Guard'));
     box.appendChild(header);
 
     if (data.preview) {
@@ -2522,7 +2523,7 @@ export const PLAYGROUND_HTML = /* html */ `<!doctype html>
     box.appendChild(tech);
 
     var actions = el('div', 'approval-actions');
-    var approve = el('button', 'btn-approve', 'Approve & Continue');
+    var approve = el('button', 'btn-approve', isAuthRequired ? 'Đã kết nối — Tiếp tục' : 'Approve & Continue');
     var reject = el('button', 'btn-reject', 'Reject');
 
     function decide(action) {
@@ -2531,6 +2532,54 @@ export const PLAYGROUND_HTML = /* html */ `<!doctype html>
       box.appendChild(el('div', 'approval-status', action === 'approve' ? 'Approved, continuing execution...' : 'Rejected'));
       bubble.hasApproval = false;
       run('/api/approve', { sessionId: sessionId, messageId: data.messageId, action: action }, bubble);
+    }
+
+    if (isAuthRequired) {
+      var providerName = data.provider || tool.provider || '';
+      var connectBtn = el('button', 'btn-approve', '🔗 Kết nối ' + providerName);
+      connectBtn.style.background = '#2563eb';
+      connectBtn.onclick = function () {
+        var directUrl = data.authUrl && /^https?:/i.test(data.authUrl) ? data.authUrl : null;
+        var openOAuthPopup = function (url) {
+          var popup = window.open(url, 'oauth_connect_' + providerName, 'width=600,height=700,status=no,toolbar=no');
+          var timer = setInterval(function () {
+            if (!popup || popup.closed) {
+              clearInterval(timer);
+              loadIntegrationsStatus();
+              fetch('/api/integrations/status')
+                .then(function (r) { return r.json(); })
+                .then(function (rawStatus) {
+                  var list = unwrapApiData(rawStatus);
+                  var connected = Array.isArray(list) && list.some(function (item) {
+                    return item.providerId === providerName && item.isConnected;
+                  });
+                  if (connected) decide('approve');
+                })
+                .catch(function () {});
+            }
+          }, 800);
+        };
+        if (directUrl) {
+          openOAuthPopup(directUrl);
+          return;
+        }
+        if (providerName) {
+          fetch('/api/integrations/initiate?provider=' + encodeURIComponent(providerName))
+            .then(function (r) { return r.json(); })
+            .then(function (raw) {
+              var initData = unwrapApiData(raw);
+              if (initData && initData.authUrl) {
+                openOAuthPopup(initData.authUrl);
+              } else {
+                alert('Không lấy được URL ủy quyền OAuth từ mcp_auth');
+              }
+            })
+            .catch(function (e) {
+              alert('Lỗi khởi tạo kết nối OAuth: ' + e.message);
+            });
+        }
+      };
+      actions.appendChild(connectBtn);
     }
 
     approve.onclick = function () { decide('approve'); };

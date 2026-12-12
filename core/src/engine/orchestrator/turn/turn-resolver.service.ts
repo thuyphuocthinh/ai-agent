@@ -98,8 +98,17 @@ export class TurnResolverService {
     const prompt = attachmentBlock
       ? `${rawPrompt}\n\n${attachmentBlock}`
       : rawPrompt;
+    const unconnectedMentioned =
+      this.agentDiscovery?.resolvePromptMentionedUnconnectedAgents
+        ? await this.agentDiscovery.resolvePromptMentionedUnconnectedAgents(
+            userId,
+            rawPrompt,
+            discoveredAgents,
+            workspaceId,
+          )
+        : [];
     const agents = filterByAllowedProviders(
-      discoveredAgents,
+      [...discoveredAgents, ...unconnectedMentioned],
       data.allowedProviders,
     );
     const { summary: contextSummary, recentTurns: history } = effectiveContext;

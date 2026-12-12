@@ -180,12 +180,63 @@ describe('AgentDiscoveryService', () => {
   });
 
   describe('invalidateCache', () => {
-    it('gọi CachedService.invalidateDetail với cacheKey chuẩn', async () => {
+    it('gọi CachedService.invalidateDetail với cả AVAILABLE và UNCONNECTED_OAUTH cacheKey', async () => {
       await service.invalidateCache('user-1', 'ws-1');
 
       expect(mockCachedService.invalidateDetail).toHaveBeenCalledWith(
         CACHE.AGENTS.KEYS.AVAILABLE('user-1', 'ws-1'),
       );
+      expect(mockCachedService.invalidateDetail).toHaveBeenCalledWith(
+        CACHE.AGENTS.KEYS.UNCONNECTED_OAUTH('user-1', 'ws-1'),
+      );
+    });
+  });
+
+  describe('resolvePromptMentionedUnconnectedAgents', () => {
+    it('returns unconnected OAuth2 providers mentioned in prompt and skips unrelated ones', async () => {
+      mockMcpAuthClient.getConnectionStatus.mockResolvedValueOnce([
+        { provider_id: 'sql_server', is_connected: true },
+        { provider_id: 'google_drive', is_connected: false },
+        { provider_id: 'jira', is_connected: false },
+      ]);
+      mockCatalogClient.getProviderMap.mockResolvedValueOnce(
+        new Map([
+          [
+            'google_drive',
+            {
+              id: 'google_drive',
+              label: 'Google Drive',
+              description: 'Lưu trữ và tải file trên Google Drive',
+              authType: 'oauth2',
+              endpointPath: '/mcp/google_drive',
+            },
+          ],
+        ]),
+      );
+
+      const matched = await service.resolvePromptMentionedUnconnectedAgents(
+        'user-1',
+        'Lọc file CSV rồi upload lên Google Drive',
+        [{ provider: 'sql_server', label: 'SQL Server', description: 'SQL' }],
+        'ws-1',
+      );
+
+      expect(matched).toEqual([
+        {
+          provider: 'google_drive',
+          label: 'Google Drive',
+          description: 'Lưu trữ và tải file trên Google Drive',
+          connected: false,
+        },
+      ]);
+
+      const unrelated = await service.resolvePromptMentionedUnconnectedAgents(
+        'user-1',
+        'Tổng hợp doanh thu bán hàng hôm nay',
+        [{ provider: 'sql_server', label: 'SQL Server', description: 'SQL' }],
+        'ws-1',
+      );
+      expect(unrelated).toEqual([]);
     });
   });
 });

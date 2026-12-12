@@ -93,6 +93,8 @@ describe('CliWebServer (AC-7)', () => {
 
       expect(html).toContain('status-indicator');
       expect(html).toContain('technical-details');
+      expect(html).toContain('OAuth2 Required');
+      expect(html).toContain('auth_required');
       expect(html).toContain('data-status');
       expect(html).toContain('clearStatus');
     });

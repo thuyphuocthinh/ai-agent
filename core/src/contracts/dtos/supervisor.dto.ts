@@ -3,6 +3,8 @@ export class AvailableAgentDto {
   provider: string;
   label: string;
   description: string;
+  /** false chỉ khi provider OAuth2 chưa kết nối nhưng được suy ra từ prompt để kích hoạt JIT Auth. */
+  connected?: boolean;
 }
 
 // Vai trò chuyên môn hoá do Supervisor sinh cho 1 bước (Hybrid Persona). CHỈ là

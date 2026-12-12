@@ -3,6 +3,7 @@ import { DEFAULT_DEV_USER_ID } from '../../constants';
 import { McpAuthClientService } from '../../infrastructure/tools/mcp/mcp-auth-client.service';
 import { McpCatalogClientService } from '../../infrastructure/tools/mcp/mcp-catalog-client.service';
 import { NativeToolRegistryService } from '../../infrastructure/tools/native/native-tool-registry.service';
+import { AgentDiscoveryService } from '../../engine/discovery/agent-discovery.service';
 import { ProviderStatusDto } from '../../contracts/dtos/mcp-auth.dto';
 import {
   InitiateIntegrationResponseDto,
@@ -87,6 +88,8 @@ export class IntegrationsService {
     private readonly nativeToolRegistry?: NativeToolRegistryService,
     @Optional()
     private readonly catalogClient?: McpCatalogClientService,
+    @Optional()
+    private readonly agentDiscovery?: AgentDiscoveryService,
   ) {}
 
   async getStatuses(ownerId: string = DEFAULT_INTEGRATION_OWNER_ID): Promise<IntegrationStatusItemDto[]> {
@@ -187,6 +190,7 @@ export class IntegrationsService {
       provider: dto.provider,
       credentials: dto.credentials,
     });
+    await this.agentDiscovery?.invalidateCache(ownerId);
 
     return {
       success: true,
@@ -199,6 +203,7 @@ export class IntegrationsService {
     ownerId: string = DEFAULT_INTEGRATION_OWNER_ID,
   ): Promise<IntegrationActionResponseDto> {
     await this.mcpAuthClient.disconnectProvider(ownerId, provider);
+    await this.agentDiscovery?.invalidateCache(ownerId);
 
     return {
       success: true,

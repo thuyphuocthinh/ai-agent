@@ -786,4 +786,79 @@ describe('AutonomousEngine — HITL resume turnContext & authHeader (AC-14 & AC-
       undefined,
     );
   });
+
+  it('retains connected: false JIT OAuth candidates even when connected agents exceed Frontline ranking threshold', async () => {
+    const reactLoop = {
+      run: jest.fn().mockResolvedValueOnce({ answer: 'ok', toolCalls: [] }),
+    };
+    const cancellation = { isCancelled: jest.fn().mockResolvedValue(false) };
+    const checkpointPause = {
+      pauseForApproval: jest.fn(),
+      pauseForClarification: jest.fn(),
+      pauseForAuth: jest.fn(),
+    };
+    const metrics = { incrementBehaviorSignal: jest.fn() };
+    const connected = [
+      { provider: 'compute', label: 'Compute', description: 'Python' },
+      { provider: 'google_sheets', label: 'Google Sheets', description: 'Sheets' },
+      { provider: 'google_mail', label: 'Gmail', description: 'Mail' },
+      { provider: 'slack', label: 'Slack', description: 'Slack' },
+    ];
+    const unconnectedDrive = {
+      provider: 'google_drive',
+      label: 'Google Drive',
+      description: 'Drive',
+      connected: false,
+    };
+    const agentRanking = {
+      rankAgentsForPrompt: jest.fn().mockResolvedValueOnce({
+        shown: connected.slice(0, 2),
+        omittedCount: 2,
+      }),
+    };
+
+    const rankedEngine = new AutonomousEngine(
+      reactLoop as never,
+      cancellation as never,
+      checkpointPause as never,
+      metrics as never,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      agentRanking as never,
+    );
+
+    await rankedEngine.execute({
+      data: {
+        userId: 'user-1',
+        channelId: 'conv-1',
+        workspaceId: 'ws-1',
+        messageId: 'm-1',
+        botUserId: 'bot-1',
+        channelType: 'web',
+      },
+      replyMessageId: 'reply-1',
+      prompt: 'Lọc CSV rồi upload lên Google Drive',
+      agents: [...connected, unconnectedDrive],
+      history: [],
+    });
+
+    expect(agentRanking.rankAgentsForPrompt).toHaveBeenCalledWith(
+      'Lọc CSV rồi upload lên Google Drive',
+      connected,
+      expect.any(Number),
+    );
+    expect(reactLoop.run).toHaveBeenCalledWith(
+      expect.objectContaining({
+        providers: ['compute', 'google_sheets', 'google_drive'],
+      }),
+      undefined,
+    );
+  });
 });

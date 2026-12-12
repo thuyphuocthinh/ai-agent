@@ -158,6 +158,37 @@ export class AutonomousEngine implements IExecutionEngine {
     return this.executeFrontlineReAct(context);
   }
 
+  private async selectFrontlineAgents(
+    prompt: string,
+    agents: AvailableAgentDto[],
+  ): Promise<AvailableAgentDto[]> {
+    const connectedAgents = agents.filter((a) => a.connected !== false);
+    const jitAuthCandidates = agents.filter((a) => a.connected === false);
+    let selected = connectedAgents;
+
+    if (
+      this.agentRanking &&
+      connectedAgents.length >
+        ORCHESTRATION_CONSTANTS.MAX_FRONTLINE_AGENTS_BEFORE_RANKING
+    ) {
+      const ranked = await this.agentRanking.rankAgentsForPrompt(
+        prompt,
+        connectedAgents,
+        ORCHESTRATION_CONSTANTS.MAX_FRONTLINE_AGENTS_BEFORE_RANKING,
+      );
+      selected = ranked.shown;
+      if (ranked.omittedCount > 0) {
+        this.logger.log(
+          `[AutonomousEngine] Frontline Tool RAG: Chọn ${selected.length} agents (${selected.map((a) => a.provider).join(', ')}), ẩn ${ranked.omittedCount} agents để tiết kiệm tokens`,
+        );
+      }
+    }
+
+    return jitAuthCandidates.length > 0
+      ? [...selected, ...jitAuthCandidates]
+      : selected;
+  }
+
   private resolveEffectiveForcedMode(
     context: EngineExecutionContext,
   ): string | undefined {
@@ -230,26 +261,7 @@ export class AutonomousEngine implements IExecutionEngine {
 
   private async executeFrontlineReAct(context: EngineExecutionContext): Promise<AnswerResult> {
     const { data, replyMessageId, prompt, agents, history, signal } = context;
-
-    // Dynamic Provider Pruning: Khi số agent kết nối vượt ngưỡng (mặc định 3), dùng vector ranking chọn lọc
-    let effectiveAgents = agents ?? [];
-    if (
-      this.agentRanking &&
-      effectiveAgents.length >
-      ORCHESTRATION_CONSTANTS.MAX_FRONTLINE_AGENTS_BEFORE_RANKING
-    ) {
-      const ranked = await this.agentRanking.rankAgentsForPrompt(
-        prompt,
-        effectiveAgents,
-        ORCHESTRATION_CONSTANTS.MAX_FRONTLINE_AGENTS_BEFORE_RANKING,
-      );
-      effectiveAgents = ranked.shown;
-      if (ranked.omittedCount > 0) {
-        this.logger.log(
-          `[AutonomousEngine] Frontline Tool RAG: Chọn ${effectiveAgents.length} agents (${effectiveAgents.map((a) => a.provider).join(', ')}), ẩn ${ranked.omittedCount} agents để tiết kiệm tokens`,
-        );
-      }
-    }
+    const effectiveAgents = await this.selectFrontlineAgents(prompt, agents ?? []);
 
     const connectedProviders = effectiveAgents.map((a) => a.provider);
     const primaryProvider = connectedProviders[0] ?? NATIVE_TOOL_PROVIDER;

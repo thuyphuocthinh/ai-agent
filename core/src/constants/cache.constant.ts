@@ -90,6 +90,8 @@ export const CACHE = {
     KEYS: {
       AVAILABLE: (userId: string, workspaceId = 'default'): string =>
         `${GLOBAL_PREFIX}:${GLOBAL_VER}:agents:v1:available:${userId}:${workspaceId}`,
+      UNCONNECTED_OAUTH: (userId: string, workspaceId = 'default'): string =>
+        `${GLOBAL_PREFIX}:${GLOBAL_VER}:agents:v1:unconnected_oauth:${userId}:${workspaceId}`,
     },
   },
   SUMMARY: {
