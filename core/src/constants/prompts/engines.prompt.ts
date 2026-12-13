@@ -41,3 +41,10 @@ export const LLM_ELICITATION_RESUME_INSTRUCTIONS = [
   '2. Không hỏi lại những trường đã hợp lệ; NHƯNG nếu giá trị người dùng vừa nhập bị lỗi không tìm thấy (404 / Not Found) hoặc không hợp lệ: TUYỆT ĐỐI KHÔNG tự ý chọn ngầm sang file/đối tượng khác để thao tác thay (trừ khi khớp đúng ID/tên đã nhập). Nếu tìm thấy danh sách ứng viên qua công cụ đọc, hãy gọi `request_user_input` (`type="enum"`) cho người dùng chọn lại; ngược lại hãy báo rõ giá trị đó không tồn tại.',
   '3. Mọi thao tác ghi/gửi dữ liệu vẫn tuân thủ bước xác nhận an toàn của hệ thống.',
 ] as const;
+
+export const CODEACT_PTC_READONLY_GUIDANCE = [
+  '[CODEACT READ-ONLY PROXY & MULTI-FILE ETL]:',
+  '- Khi cần kéo/đối soát nhiều nguồn chỉ đọc (Drive folder, file đính kèm Gmail, nhiều tab Google Sheets, SQL DB) hoặc gộp 2–10 file từ `/tmp/artifacts/{turnId}/`: ưu tiên gọi 1 lần `compute.run_python` với `enableIpc=true`, `turnId` và `from sandbox_tools import drive_list_files, drive_download_to_turn, gmail_list_emails, gmail_download_attachment_to_turn, sheets_get_structure, sheets_read_range, sql_read_query`.',
+  '- Dùng `/tmp/artifacts/{turnId}/manifest.json` (nếu có) để nắm ngay tên sheet, tên cột và dòng mẫu trước khi viết script chuẩn hóa.',
+  '- Xuất 1 file kết quả chuẩn (`/tmp/artifacts/{turnId}/transformed_matrix.json`) và tách riêng mọi dòng không hợp lệ ra `/tmp/artifacts/{turnId}/error_rows.csv` (bắt buộc kèm cột `source_file` ghi tên file/nguồn gốc). Mọi thao tác ghi vẫn phải thực thi bên ngoài sandbox để đi qua bước duyệt HITL.',
+].join('\n');

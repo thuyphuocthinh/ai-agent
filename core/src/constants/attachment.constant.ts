@@ -31,7 +31,10 @@ export const ATTACHMENT_CONSTANTS = {
     'application/csv',
   ] as const,
   MAX_FILE_BYTES: 10 * 1024 * 1024, // 10 MB — matches body parser ceiling
-  MAX_FILES_PER_TURN: 5, // aligned with ChatRequestDto.images
+  MAX_FILES_PER_TURN: 10, // Batch ETL multi-file cap (AC-17 Target 2)
+  MAX_TOTAL_FILE_BYTES_PER_TURN: 50 * 1024 * 1024, // 50 MB tổng dung lượng batch/turn
   PROMPT_SECTION_HEADER: '[ATTACHED_FILES]',
+  MANIFEST_FILENAME: 'manifest.json',
   TEXT_PREVIEW_MAX_LINES: 5,
+  SCHEMA_PREVIEW_SAMPLE_ROWS: 3,
 } as const;

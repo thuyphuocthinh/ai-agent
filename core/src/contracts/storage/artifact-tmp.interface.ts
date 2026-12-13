@@ -1,3 +1,5 @@
+import type { TabularFileSchemaSummary } from './tabular-manifest.interface';
+
 export interface SaveToTmpEnvelopeDto {
   status: 'saved_to_tmp';
   filename?: string;
@@ -56,6 +58,7 @@ export interface IStagedTurnFileInfo {
   mimeType: string;
   byteSize: number;
   previewLines?: string[];
+  schema?: TabularFileSchemaSummary;
 }
 
 export interface IArtifactTmpManager {

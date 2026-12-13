@@ -155,14 +155,15 @@ Khi xử lý tác vụ trích xuất dữ liệu lớn và nạp vào Google She
    - Luôn gọi \`get_sheet_structure\` trước tiên để nắm tổng quan cấu trúc thật: \`sheetId\`, \`headerRowIndex\`, \`writableColumns\`, \`protectedFormulaColumns\`, \`firstEmptyRowIndex\`, \`totalFooterRowIndex\`, \`merges\` và \`dataValidation\`.
    - Ghi nhớ \`writableColumns\` vs \`protectedFormulaColumns\` để KHÔNG bao giờ ghi đè công thức, và lưu ý \`totalFooterRowIndex\` để không ghi đè dòng TỔNG CỘNG.
 
-2. BƯỚC 2 - THU THẬP DỮ LIỆU NGUỒN (SQL / File đính kèm / Google Drive):
-   - Nếu user đính kèm file (\`[ATTACHED_FILES]\`): lấy đúng \`containerPath\` và \`turnId\` có sẵn trong ngữ cảnh.
-   - Nếu file nguồn nằm trên Google Drive: gọi \`download_drive_file_to_artifacts\` (kèm \`turnId\`) để tải file \`.csv\`/\`.xlsx\` vào \`/tmp/artifacts/{turnId}/\`.
-   - Nếu nguồn là SQL database: gọi \`read_query\`; nếu dữ liệu >50KB, hệ thống sẽ xuất envelope \`containerPath\` tại \`/tmp/artifacts/{turnId}/\`.
+2. BƯỚC 2 - THU THẬP DỮ LIỆU NGUỒN (SQL / Batch File đính kèm / Google Drive / Gmail):
+   - Nếu user đính kèm nhiều file (\`[ATTACHED_FILES]\`): lấy \`manifestPath\` (\`/tmp/artifacts/{turnId}/manifest.json\`) cùng schema cột/sheet tóm tắt để gộp toàn bộ 1–10 file trong 1 script duy nhất.
+   - Nếu cần kéo/đối soát nhiều nguồn chỉ đọc (nhiều file trong thư mục Drive, file đính kèm Gmail, nhiều tab Google Sheets, SQL DB): ưu tiên dùng \`run_python\` với \`enableIpc=true\` + \`turnId\` và \`from sandbox_tools import drive_list_files, drive_download_to_turn, gmail_list_emails, gmail_download_attachment_to_turn, sheets_get_structure, sheets_read_range, sql_read_query\` để tự kéo toàn bộ nguồn ngay bên trong sandbox (0 vòng LLM trung gian).
+   - Nếu chỉ tải 1 file đơn lẻ từ Drive hoặc Gmail trước khi phân tích: gọi \`download_drive_file_to_artifacts\` hoặc \`download_email_attachment_to_artifacts\` (kèm \`turnId\`).
+   - Nếu nguồn là SQL database lớn: gọi \`read_query\`; nếu dữ liệu >50KB, hệ thống sẽ xuất envelope \`containerPath\` tại \`/tmp/artifacts/{turnId}/\`.
 
 3. BƯỚC 3 - KHẢO SÁT & CHUYỂN ĐỔI BẰNG SANDBOX (Python Compute — 1 LẦN DUY NHẤT):
    - KHÔNG bao giờ tự render toàn bộ mảng dữ liệu khổng lồ vào ngữ cảnh hội thoại.
-   - Dựa vào \`Preview\` có sẵn ở \`[ATTACHED_FILES]\` (hoặc cấu trúc cột từ \`get_sheet_structure\`), gộp đọc + chuẩn hóa ngày tháng/tiền tệ/trùng lặp + tách dòng lỗi ra \`/tmp/artifacts/{turnId}/error_rows.csv\` + xuất ma trận 2D chỉ gồm các cột \`writableColumns\` ra \`/tmp/artifacts/{turnId}/transformed_matrix.json\` + \`print()\` tóm tắt (số dòng hợp lệ, danh sách \`order_id\` lỗi + lý do, \`head(3)\`) TRONG ĐÚNG **1 LẦN** gọi \`run_python\` duy nhất.
+   - Dựa vào schema trong \`[ATTACHED_FILES]\` / \`manifest.json\` (hoặc cấu trúc cột từ \`get_sheet_structure\`), gộp đọc đa nguồn + chuẩn hóa ngày tháng/tiền tệ/SĐT/trùng lặp về 1 canonical schema + tách dòng lỗi ra \`/tmp/artifacts/{turnId}/error_rows.csv\` (**bắt buộc thêm cột \`source_file\` ghi rõ file/nguồn gốc của từng dòng lỗi**) + xuất ma trận 2D chỉ gồm các cột \`writableColumns\` ra \`/tmp/artifacts/{turnId}/transformed_matrix.json\` + \`print()\` tóm tắt (số dòng hợp lệ, danh sách lỗi theo \`source_file\`, \`head(3)\`) TRONG ĐÚNG **1 LẦN** gọi \`run_python\` duy nhất.
    - Khi \`run_python\` đã chạy thành công (\`exitCode: 0\`), chuyển ngay sang Bước 4 (\`batch_update_values\`); TUYỆT ĐỐI KHÔNG gọi lại \`run_python\` chỉ để đọc hay in lại \`error_rows.csv\` / \`transformed_matrix.json\`.
 
 4. BƯỚC 4 - CẬP NHẬT NGUYÊN TỬ (Atomic Batch Update):

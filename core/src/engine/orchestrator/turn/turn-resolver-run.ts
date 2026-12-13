@@ -953,6 +953,7 @@ export class TurnResolverRun {
           channelType: sessionType,
           history: this.history,
           ...(this.contextSummary ? { contextSummary: this.contextSummary } : {}),
+          ...(this.data.allowedProviders?.length ? { allowedProviders: [...this.data.allowedProviders] } : {}),
           ...(this.data.attachedFiles?.length ? { hasAttachedFiles: true } : {}),
           streamKey,
           persona: delegation.persona,

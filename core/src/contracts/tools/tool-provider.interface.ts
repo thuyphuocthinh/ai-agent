@@ -16,6 +16,7 @@ export interface ToolContext {
   conversationId?: string;
   messageId?: string;
   authHeader?: string;
+  allowedProviders?: readonly string[];
   signal?: AbortSignal;
 }
 
@@ -55,11 +56,13 @@ export interface IToolProvider {
   ): Promise<McpResourceDto[]>;
 
   /**
-   * Chạy một khối thao tác (VD: nạp tools/resources cho 1 lượt ReAct) kèm Authorization context.
+   * Chạy một khối thao tác (VD: nạp tools/resources cho 1 lượt ReAct) kèm Authorization context
+   * và phạm vi allowedProviders tùy chọn cho lượt chạy.
    */
   runWithAuth?<T>(
     authHeader: string | undefined,
     fn: () => Promise<T>,
+    allowedProviders?: readonly string[],
   ): Promise<T>;
 
   /**

@@ -241,5 +241,65 @@ describe('Tool Connectors', () => {
         expect(parsedCompute.stdout).toContain('+84 929 218 732');
       });
     });
+
+    describe('X-Allowed-Providers AsyncLocalStorage propagation (AC-16)', () => {
+      it('keeps shared cache when only allowedProviders is set without authHeader, and propagates context in callTool', async () => {
+        const testProvider = 'test_allowed_scope_provider';
+        AGENT_REGISTRY[testProvider] = {
+          label: 'Scoped Provider',
+          endpoint: 'http://localhost:9999/mcp',
+        };
+
+        const listTools = jest.fn(async () => ({
+          tools: [{ name: 'read_item', description: '', inputSchema: {} }],
+        }));
+        const callToolSpy = jest.fn(async () => ({
+          isError: false,
+          content: [{ type: 'text', text: 'ok' }],
+        }));
+        const connectorInternal = connector as unknown as {
+          getClient: (provider: string, ownerId?: string) => Promise<unknown>;
+          callAuthStorage: {
+            getStore: () => { authHeader?: string; allowedProviders?: readonly string[] } | undefined;
+          };
+        };
+
+        let storeInsideRun: { authHeader?: string; allowedProviders?: readonly string[] } | undefined;
+        jest.spyOn(connectorInternal, 'getClient').mockResolvedValue({
+          listTools,
+          callTool: async (req: unknown) => {
+            storeInsideRun = connectorInternal.callAuthStorage.getStore();
+            return callToolSpy(req);
+          },
+        });
+
+        try {
+          await connector.runWithAuth(
+            undefined,
+            () => connector.getTools(testProvider, undefined, undefined, undefined, 'user-1'),
+            ['google_sheets'],
+          );
+          await connector.runWithAuth(
+            undefined,
+            () => connector.getTools(testProvider, undefined, undefined, undefined, 'user-2'),
+            ['google_sheets'],
+          );
+          expect(listTools).toHaveBeenCalledTimes(1);
+
+          await connector.callTool(
+            { provider: testProvider, name: 'read_item', args: { id: 1 } },
+            undefined,
+            { authHeader: 'Bearer jwt-scope', allowedProviders: ['google_sheets', 'google_drive'] },
+          );
+          expect(storeInsideRun).toEqual({
+            authHeader: 'Bearer jwt-scope',
+            allowedProviders: ['google_sheets', 'google_drive'],
+          });
+        } finally {
+          delete AGENT_REGISTRY[testProvider];
+          jest.restoreAllMocks();
+        }
+      });
+    });
   });
 });

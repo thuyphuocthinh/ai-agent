@@ -57,26 +57,54 @@ describe('TurnArtifactStagingService', () => {
     expect(block).toContain('/tmp/artifacts/turn-101/orders.csv');
     expect(block).toContain('/tmp/artifacts/turn-101/2_orders.csv');
     expect(block).toContain('/tmp/artifacts/turn-101/ledger.xlsx');
-    expect(block).toContain('order_id,amount');
+    expect(block).toContain('manifestPath=/tmp/artifacts/turn-101/manifest.json');
+    expect(block).toContain('Columns: order_id | amount');
+    expect(tmpManager.saveJsonToFile).toHaveBeenCalledWith(
+      'turn-101',
+      ATTACHMENT_CONSTANTS.MANIFEST_FILENAME,
+      expect.objectContaining({
+        turnId: 'turn-101',
+        totalFiles: 3,
+      }),
+    );
   });
 
-  it('falls back to SSRF-safe reader for remote URLs, enforces max 5 cap and rejects >10MB files', async () => {
+  it('falls back to SSRF-safe reader for remote URLs, enforces max 10 cap and rejects >10MB files', async () => {
     const ssrfSpy = jest
       .spyOn(ssrfReader, 'readUrlSafely')
       .mockResolvedValue(Buffer.from('a,b\n1,2\n'));
 
-    const sevenRefs = Array.from({ length: 7 }, (_, i) => ({
-      url: `https://files.example.com/chunk-${i}.csv`,
-      name: `chunk-${i}.csv`,
-    }));
+    const twelveRefs = Array.from(
+      { length: ATTACHMENT_CONSTANTS.MAX_FILES_PER_TURN + 2 },
+      (_, i) => ({
+        url: `https://files.example.com/chunk-${i}.csv`,
+        name: `chunk-${i}.csv`,
+      }),
+    );
 
-    const staged = await service.stageFilesForTurn('turn-102', sevenRefs);
-    expect(staged).toHaveLength(5);
-    expect(ssrfSpy).toHaveBeenCalledTimes(5);
+    const staged = await service.stageFilesForTurn('turn-102', twelveRefs);
+    expect(staged).toHaveLength(ATTACHMENT_CONSTANTS.MAX_FILES_PER_TURN);
+    expect(ssrfSpy).toHaveBeenCalledTimes(ATTACHMENT_CONSTANTS.MAX_FILES_PER_TURN);
 
     ssrfSpy.mockResolvedValueOnce(Buffer.alloc(ATTACHMENT_CONSTANTS.MAX_FILE_BYTES + 1));
     await expect(
       service.stageFilesForTurn('turn-102', [{ url: 'https://files.example.com/huge.xlsx', name: 'huge.xlsx' }]),
     ).rejects.toThrow(/10MB/);
+  });
+
+  it('rejects batch exceeding 50MB total even when every individual file is <= 10MB', async () => {
+    const nineMb = Buffer.alloc(9 * 1024 * 1024);
+    storageService.getFile.mockResolvedValue({
+      buffer: nineMb,
+      contentType: 'text/csv',
+    });
+
+    const sixRefs = Array.from({ length: 6 }, (_, i) => ({
+      url: `http://localhost:3000/api/storage/local/attachments/chunk-${i}.csv`,
+      name: `chunk-${i}.csv`,
+    }));
+
+    await expect(service.stageFilesForTurn('turn-103', sixRefs)).rejects.toThrow(/50MB/);
+    expect(tmpManager.saveBinaryFile).not.toHaveBeenCalled();
   });
 });

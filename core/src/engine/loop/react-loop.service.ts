@@ -7,6 +7,7 @@ import {
   NATIVE_TOOL_PROVIDER,
   USER_INPUT_ELICITATION_TOOL_NAME,
   REACT_USER_INPUT_ELICITATION_GUIDANCE,
+  CODEACT_PTC_READONLY_GUIDANCE,
 } from '@agent/core/constants';
 import {
   RunReactLoopRequestDto,
@@ -197,9 +198,18 @@ export class ReactLoopService {
     // Skill gán cứng (workflow/pipeline) thì không dò theo độ khớp. Dò khớp chạy
     // song song với nạp tool/prompt để không cộng thêm độ trễ nối tiếp.
     const forcedSkillSlugs = dto.skills ?? [];
-    const runWithAuth = this.toolProvider.runWithAuth
-      ? <T>(fn: () => Promise<T>) => this.toolProvider.runWithAuth!(dto.authHeader, fn)
-      : <T>(fn: () => Promise<T>) => fn();
+    const providerRunWithAuth = this.toolProvider.runWithAuth;
+    const runWithAuth = <T>(fn: () => Promise<T>): Promise<T> => {
+      if (providerRunWithAuth) {
+        return providerRunWithAuth.call(
+          this.toolProvider,
+          dto.authHeader,
+          fn,
+          dto.allowedProviders,
+        );
+      }
+      return fn();
+    };
     const [{ mcpTools, toolToProviderMap }, systemInstruction, skillMatches] =
       await runWithAuth(() =>
         Promise.all([
@@ -275,6 +285,10 @@ export class ReactLoopService {
     const elicitationGuidance = hasUserInputTool
       ? REACT_USER_INPUT_ELICITATION_GUIDANCE
       : '';
+    const hasComputeTool = effectiveTools.some(
+      (t) => t.name === 'run_python' || t.name.endsWith('.run_python'),
+    );
+    const codeactGuidance = hasComputeTool ? CODEACT_PTC_READONLY_GUIDANCE : '';
     // Đặt phần tĩnh (systemInstruction + skill playbook) ở đầu và phần động (runtimeContext) ở cuối
     // để tối đa tỷ lệ prefix cache hit across turns trên DeepSeek/OpenAI/Gemini.
     const runtimeContextPrompt = buildRuntimeContextPrompt(dto.runtimeContext);
@@ -282,6 +296,7 @@ export class ReactLoopService {
       systemInstruction,
       skillResolution.text,
       elicitationGuidance,
+      codeactGuidance,
       runtimeContextPrompt,
     ]
       .filter((part) => Boolean(part && part.trim()))

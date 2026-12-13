@@ -1,6 +1,7 @@
 import 'reflect-metadata';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
+import { ATTACHMENT_CONSTANTS } from '@agent/core/constants';
 import { ChatRequestDto } from './chat-request.dto';
 
 async function errorsOf(payload: object) {
@@ -108,19 +109,22 @@ describe('ChatRequestDto validation', () => {
     expect(instance.workflowId).toBe('custom-workflow');
   });
 
-  it('accepts valid files array (up to 5 URLs) and rejects >5 items or non-URLs', async () => {
+  it('accepts valid files array (up to 10 URLs) and rejects >10 items or non-URLs', async () => {
     const validErrors = await errorsOf({
       prompt: 'Đối soát file',
-      files: [
-        'http://localhost:3000/api/storage/local/attachments/orders.csv',
-        'https://example.com/ledger.xlsx',
-      ],
+      files: Array.from(
+        { length: ATTACHMENT_CONSTANTS.MAX_FILES_PER_TURN },
+        (_, i) => `https://example.com/ledger-${i}.xlsx`,
+      ),
     });
     expect(validErrors).toEqual([]);
 
     const tooManyErrors = await errorsOf({
-      prompt: 'Quá 5 file',
-      files: Array.from({ length: 6 }, (_, i) => `https://example.com/f-${i}.csv`),
+      prompt: 'Quá giới hạn batch file',
+      files: Array.from(
+        { length: ATTACHMENT_CONSTANTS.MAX_FILES_PER_TURN + 1 },
+        (_, i) => `https://example.com/f-${i}.csv`,
+      ),
     });
     expect(tooManyErrors).toContain('files');
 

@@ -983,5 +983,30 @@ describe('ToolCallExecutor', () => {
         }),
       );
     });
+
+    it('TC-02 (AC-16): forwards dto.allowedProviders inside ToolContext passed to mcpClient.callTool', async () => {
+      mockMcpClient.callTool.mockResolvedValueOnce({
+        isError: false,
+        content: [{ type: 'text', text: '{"exitCode":0}' }],
+      });
+      const { executor } = createExecutor({
+        dto: {
+          ...baseDto,
+          provider: 'compute',
+          allowedProviders: ['google_sheets', 'google_drive'],
+        },
+        mcpTools: [{ name: 'run_python', description: 'Run Python', inputSchema: {} }],
+      });
+
+      await executor.run([{ name: 'run_python', args: { code: 'print(1)' } }]);
+
+      expect(mockMcpClient.callTool).toHaveBeenCalledWith(
+        expect.objectContaining({ provider: 'compute', name: 'run_python' }),
+        expect.any(AbortSignal),
+        expect.objectContaining({
+          allowedProviders: ['google_sheets', 'google_drive'],
+        }),
+      );
+    });
   });
 });

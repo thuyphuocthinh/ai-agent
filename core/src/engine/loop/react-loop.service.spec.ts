@@ -1,6 +1,7 @@
 import { Logger } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import {
+  CODEACT_PTC_READONLY_GUIDANCE,
   CONVERSATION_SUMMARY_SECTION_HEADER,
   HISTORY_SEARCH_TOOL_NAME,
   ORCHESTRATION_CONSTANTS,
@@ -2372,6 +2373,26 @@ describe('ReactLoopService', () => {
       expect(startChatCall.systemInstruction).not.toContain(
         REACT_USER_INPUT_ELICITATION_GUIDANCE,
       );
+    });
+
+    it('injects CODEACT_PTC_READONLY_GUIDANCE into systemInstruction when run_python tool is present', async () => {
+      mockMcpClient.getTools.mockResolvedValue([
+        { name: 'run_python', description: 'Run Python', inputSchema: {} },
+      ]);
+      mockSession.sendMessage.mockResolvedValueOnce({
+        text: 'Đã chạy xong.',
+        toolCalls: [],
+      });
+
+      await service.run({
+        ...baseDto,
+        prompt: 'Gộp nhiều file CSV và sheet bằng Python',
+      });
+
+      const startChatCall = mockStrategy.startChat.mock.calls[0][0] as {
+        systemInstruction: string;
+      };
+      expect(startChatCall.systemInstruction).toContain(CODEACT_PTC_READONLY_GUIDANCE);
     });
   });
 });

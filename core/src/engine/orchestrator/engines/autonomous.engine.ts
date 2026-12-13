@@ -292,6 +292,7 @@ export class AutonomousEngine implements IExecutionEngine {
       history,
       ...(context.contextSummary ? { contextSummary: context.contextSummary } : {}),
       ...(data.runtimeContext ? { runtimeContext: data.runtimeContext } : {}),
+      ...(data.allowedProviders?.length ? { allowedProviders: [...data.allowedProviders] } : {}),
       ...(data.attachedFiles?.length ? { hasAttachedFiles: true } : {}),
       ...(priorToolCallsFromCtx && priorToolCallsFromCtx.length > 0
         ? { priorToolCalls: priorToolCallsFromCtx }

@@ -817,6 +817,9 @@ export class ToolCallExecutor {
     if (this.dto.authHeader) {
       context.authHeader = this.dto.authHeader;
     }
+    if (this.dto.allowedProviders?.length) {
+      context.allowedProviders = this.dto.allowedProviders;
+    }
     return Object.keys(context).length > 0 ? context : undefined;
   }
 

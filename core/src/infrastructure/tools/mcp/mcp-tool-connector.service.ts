@@ -67,7 +67,9 @@ interface ClientCacheEntry {
 export class McpToolConnectorService implements IToolProvider {
   private readonly logger = new Logger(McpToolConnectorService.name);
   private readonly clients = new Map<string, ClientCacheEntry>();
-  private readonly callAuthStorage = new AsyncLocalStorage<string | undefined>();
+  private readonly callAuthStorage = new AsyncLocalStorage<
+    { authHeader?: string; allowedProviders?: readonly string[] } | undefined
+  >();
   private readonly toolsCache = new Map<string, CacheEntry<McpToolDto>>();
   private readonly resourcesCache = new Map<string, CacheEntry<McpResourceDto>>();
   private readonly promptsCache = new Map<string, CacheEntry<McpPromptDto>>();
@@ -137,10 +139,20 @@ export class McpToolConnectorService implements IToolProvider {
       {
         requestInit: { headers },
         fetch: async (input, init) => {
-          const authHeader = this.callAuthStorage.getStore();
-          if (!authHeader) return fetch(input, init);
+          const callCtx = this.callAuthStorage.getStore();
+          if (!callCtx?.authHeader && !callCtx?.allowedProviders?.length) {
+            return fetch(input, init);
+          }
           const mergedHeaders = new Headers(init?.headers);
-          mergedHeaders.set('Authorization', authHeader);
+          if (callCtx.authHeader) {
+            mergedHeaders.set('Authorization', callCtx.authHeader);
+          }
+          if (callCtx.allowedProviders?.length) {
+            mergedHeaders.set(
+              'X-Allowed-Providers',
+              callCtx.allowedProviders.join(','),
+            );
+          }
           return fetch(input, { ...init, headers: mergedHeaders });
         },
       },
@@ -192,9 +204,12 @@ export class McpToolConnectorService implements IToolProvider {
   runWithAuth<T>(
     authHeader: string | undefined,
     fn: () => Promise<T>,
+    allowedProviders?: readonly string[],
   ): Promise<T> {
-    if (!authHeader) return fn();
-    return this.callAuthStorage.run(authHeader, fn);
+    if (!authHeader && (!allowedProviders || allowedProviders.length === 0)) {
+      return fn();
+    }
+    return this.callAuthStorage.run({ authHeader, allowedProviders }, fn);
   }
 
   private async getCachedList<T>(
@@ -219,10 +234,10 @@ export class McpToolConnectorService implements IToolProvider {
     const existing = this.inFlightLists.get(inFlightKey) as Promise<T[]> | undefined;
     if (existing) return existing;
 
-    const authHeader = this.callAuthStorage.getStore();
+    const callCtx = this.callAuthStorage.getStore();
     const fetchPromise = (async () => {
       try {
-        const data = await this.callAuthStorage.run(authHeader, () =>
+        const data = await this.callAuthStorage.run(callCtx, () =>
           this.withReconnect(provider, options?.ownerId, fetchFn, 3, signal),
         );
         cacheMap.set(resolvedCacheKey, { data, fetchedAt: Date.now() });
@@ -251,7 +266,7 @@ export class McpToolConnectorService implements IToolProvider {
       return this.dynamicRegistry.getTools(provider, query);
     }
 
-    const hasCallerAuth = Boolean(this.callAuthStorage.getStore());
+    const hasCallerAuth = Boolean(this.callAuthStorage.getStore()?.authHeader);
     const registryScope = AGENT_REGISTRY[provider]?.toolListScope;
     const perOwner =
       registryScope === 'per-owner' ||
@@ -363,7 +378,12 @@ export class McpToolConnectorService implements IToolProvider {
       );
     }
 
-    return this.callAuthStorage.run(context?.authHeader, () =>
+    return this.callAuthStorage.run(
+      {
+        authHeader: context?.authHeader,
+        allowedProviders: context?.allowedProviders,
+      },
+      () =>
       this.withReconnect(
         provider,
         ownerId,

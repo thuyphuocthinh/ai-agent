@@ -8,12 +8,14 @@ import {
   isTextPreviewableMime,
   sanitizeAttachmentFilename,
 } from '../../../common/text/attachment-file.util';
+import { profileTabularFile } from '../../../common/text/tabular-schema-profiler.util';
 import type { ITurnAttachmentRef } from '../../../contracts/queue/job-data.interface';
 import {
   ARTIFACT_TMP_MANAGER,
   type IArtifactTmpManager,
   type IStagedTurnFileInfo,
 } from '../../../contracts/storage/artifact-tmp.interface';
+import type { TurnBatchManifest } from '../../../contracts/storage/tabular-manifest.interface';
 import {
   type IStorageService,
   type IStoredBinaryFile,
@@ -64,15 +66,54 @@ export class TurnArtifactStagingService {
     const fetched = await Promise.all(
       bounded.map((ref) => this.fetchAndValidateBuffer(ref)),
     );
+    const totalBytes = fetched.reduce((sum, item) => sum + item.buffer.length, 0);
+    if (totalBytes > ATTACHMENT_CONSTANTS.MAX_TOTAL_FILE_BYTES_PER_TURN) {
+      throw new Error('Tổng dung lượng batch file đính kèm vượt quá giới hạn 50MB/lượt.');
+    }
 
     const usedNames = new Set<string>();
     const plans = bounded.map((ref, idx) =>
       this.prepareStagePlan(ref, fetched[idx]!, usedNames),
     );
 
-    return Promise.all(
+    const staged = await Promise.all(
       plans.map((plan) => this.persistStagedFile(turnId, plan)),
     );
+    await this.writeTurnBatchManifest(turnId, staged, totalBytes);
+    return staged;
+  }
+
+  private async writeTurnBatchManifest(
+    turnId: string,
+    staged: readonly IStagedTurnFileInfo[],
+    totalBytes: number,
+  ): Promise<void> {
+    if (staged.length === 0 || !this.tmpManager?.saveJsonToFile) return;
+    const manifest: TurnBatchManifest = {
+      turnId,
+      generatedAt: new Date().toISOString(),
+      totalFiles: staged.length,
+      totalBytes,
+      files: staged.map((item) => ({
+        originalName: item.originalName,
+        savedFilename: item.savedFilename,
+        containerPath: item.containerPath,
+        mimeType: item.mimeType,
+        byteSize: item.byteSize,
+        ...(item.schema ? { schema: item.schema } : {}),
+      })),
+    };
+    try {
+      await this.tmpManager.saveJsonToFile(
+        turnId,
+        ATTACHMENT_CONSTANTS.MANIFEST_FILENAME,
+        manifest,
+      );
+    } catch (err: unknown) {
+      this.logger.warn(
+        `Không thể ghi ${ATTACHMENT_CONSTANTS.MANIFEST_FILENAME}: ${(err as Error).message}`,
+      );
+    }
   }
 
   private prepareStagePlan(
@@ -109,7 +150,14 @@ export class TurnArtifactStagingService {
       ? extractTextPreviewLines(plan.buffer, ATTACHMENT_CONSTANTS.TEXT_PREVIEW_MAX_LINES)
       : undefined;
 
-    return {
+    const schema = profileTabularFile(
+      plan.safeFilename,
+      plan.mimeType,
+      plan.buffer,
+      ATTACHMENT_CONSTANTS.SCHEMA_PREVIEW_SAMPLE_ROWS,
+    );
+
+    const staged: IStagedTurnFileInfo = {
       originalName: plan.originalName,
       savedFilename: plan.safeFilename,
       containerPath: `/tmp/artifacts/${sanitizedTurnId}/${plan.safeFilename}`,
@@ -117,6 +165,10 @@ export class TurnArtifactStagingService {
       byteSize: plan.buffer.length,
       previewLines,
     };
+    if (schema) {
+      staged.schema = schema;
+    }
+    return staged;
   }
 
   private async fetchAndValidateBuffer(

@@ -99,7 +99,7 @@ describe('CliWebServer (AC-7)', () => {
       expect(html).toContain('clearStatus');
     });
 
-    it('supports .csv and .xlsx uploads, drag-and-drop, loading/error banner, and payload.files in playground (AC-16)', async () => {
+    it('supports .csv and .xlsx uploads, drag-and-drop, loading/error banner, and payload.files in playground (AC-16 & AC-17)', async () => {
       const html = await (await get('/')).text();
 
       expect(html).toContain('.csv,.tsv,.xls,.xlsx');
@@ -109,6 +109,12 @@ describe('CliWebServer (AC-7)', () => {
       expect(html).toContain('payload.files');
       expect(html).toContain('dragover');
       expect(html).toContain('unwrapApiData');
+      expect(html).toContain('MAX_FILES_PER_TURN = 10');
+      expect(html).toContain('MAX_IMAGES_PER_TURN = 5');
+      expect(html).toContain('MAX_TOTAL_BATCH_BYTES = 50 * 1024 * 1024');
+      expect(html).toContain('Tối đa chỉ được đính kèm 10 tệp trong một lượt hỏi.');
+      expect(html).toContain('vượt quá giới hạn 50MB/lượt');
+      expect(html).toContain('keepErrorBanner');
       expect(html).not.toMatch(/https?:\/\//i);
     });
 

@@ -1253,7 +1253,7 @@ export const PLAYGROUND_HTML = /* html */ `<!doctype html>
       <div id="attachment-preview" class="attachment-preview" style="display: none;"></div>
       <form id="form">
         <input type="file" id="file-input" accept="image/png,image/jpeg,image/webp,image/gif,.csv,.tsv,.xls,.xlsx,text/csv,text/tab-separated-values,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" multiple style="display: none;" />
-        <button id="attach-btn" type="button" class="attach-btn" aria-label="Đính kèm ảnh hoặc file CSV/XLSX" title="Đính kèm ảnh hoặc file dữ liệu (PNG, JPG, WEBP, GIF, CSV, XLSX)">
+        <button id="attach-btn" type="button" class="attach-btn" aria-label="Đính kèm tối đa 10 file (CSV, TSV, XLS, XLSX) hoặc 5 ảnh" title="Đính kèm tối đa 10 file dữ liệu (CSV, TSV, XLS, XLSX, tối đa 10MB/file, 50MB/lượt) hoặc 5 ảnh (PNG, JPG, WEBP, GIF)">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"></path>
           </svg>
@@ -1407,6 +1407,11 @@ export const PLAYGROUND_HTML = /* html */ `<!doctype html>
   } catch (e) {}
   var busy = false;
 
+  var MAX_FILES_PER_TURN = 10;
+  var MAX_IMAGES_PER_TURN = 5;
+  var MAX_FILE_BYTES = 10 * 1024 * 1024;
+  var MAX_TOTAL_BATCH_BYTES = 50 * 1024 * 1024;
+
   var currentAttachments = [];
   var uploadingCount = 0;
   var attachBtn = document.getElementById('attach-btn');
@@ -1526,11 +1531,23 @@ export const PLAYGROUND_HTML = /* html */ `<!doctype html>
     renderAttachments();
   }
 
-  async function uploadSingleAttachment(file, meta) {
+  function sumCurrentAttachmentBytes() {
+    return currentAttachments.reduce(function (total, att) {
+      return total + (att && att.file && att.file.size ? att.file.size : 0);
+    }, 0);
+  }
+
+  function countCurrentImages() {
+    return currentAttachments.filter(function (att) {
+      return att && att.kind === 'image';
+    }).length;
+  }
+
+  async function uploadSingleAttachment(file, meta, progressLabel, keepErrorBanner) {
     var localUrl = meta.kind === 'image' ? URL.createObjectURL(file) : '';
     uploadingCount += 1;
     syncUploadBusy();
-    setUploadStatus('loading', 'Đang tải lên ' + file.name + '...');
+    setUploadStatus('loading', progressLabel || ('Đang tải lên ' + file.name + '...'));
     try {
       var res = await fetch('/api/storage/presigned-url', {
         method: 'POST',
@@ -1557,10 +1574,14 @@ export const PLAYGROUND_HTML = /* html */ `<!doctype html>
         localUrl: localUrl,
       });
       renderAttachments();
-      setUploadStatus('', '');
+      if (!keepErrorBanner) {
+        setUploadStatus('', '');
+      }
+      return true;
     } catch (err) {
       console.error('Upload failed:', err);
       setUploadStatus('error', 'Tải tệp ' + file.name + ' thất bại: ' + (err && err.message ? err.message : err));
+      return false;
     } finally {
       uploadingCount = Math.max(0, uploadingCount - 1);
       syncUploadBusy();
@@ -1572,24 +1593,59 @@ export const PLAYGROUND_HTML = /* html */ `<!doctype html>
     if (files.length === 0) return;
     setUploadStatus('', '');
 
-    if (currentAttachments.length + files.length > 5) {
-      setUploadStatus('error', 'Tối đa chỉ được đính kèm 5 tệp trong một lượt hỏi.');
-      files = files.slice(0, Math.max(0, 5 - currentAttachments.length));
+    var warnings = [];
+    if (currentAttachments.length + files.length > MAX_FILES_PER_TURN) {
+      warnings.push('Tối đa chỉ được đính kèm 10 tệp trong một lượt hỏi.');
+      files = files.slice(0, Math.max(0, MAX_FILES_PER_TURN - currentAttachments.length));
     }
-    if (files.length === 0) return;
+
+    var uploadQueue = [];
+    var projectedBytes = sumCurrentAttachmentBytes();
+    var projectedImages = countCurrentImages();
 
     for (var i = 0; i < files.length; i++) {
       var file = files[i];
       var meta = resolveAttachmentMeta(file);
       if (!meta) {
-        setUploadStatus('error', 'Định dạng không hỗ trợ: ' + file.name + ' (chỉ nhận ảnh, .csv, .tsv, .xls, .xlsx).');
+        warnings.push('Định dạng không hỗ trợ: ' + file.name + ' (chỉ nhận ảnh, .csv, .tsv, .xls, .xlsx).');
         continue;
       }
-      if (file.size > 10 * 1024 * 1024) {
-        setUploadStatus('error', 'Dung lượng tệp ' + file.name + ' vượt quá 10MB.');
+      if (meta.kind === 'image' && projectedImages + 1 > MAX_IMAGES_PER_TURN) {
+        warnings.push('Tối đa chỉ được đính kèm 5 ảnh trong một lượt hỏi (' + file.name + ' đã bị bỏ qua).');
         continue;
       }
-      await uploadSingleAttachment(file, meta);
+      if (file.size > MAX_FILE_BYTES) {
+        warnings.push('Dung lượng tệp ' + file.name + ' vượt quá 10MB.');
+        continue;
+      }
+      if (projectedBytes + file.size > MAX_TOTAL_BATCH_BYTES) {
+        warnings.push('Tổng dung lượng tệp đính kèm vượt quá giới hạn 50MB/lượt (' + file.name + ' đã bị bỏ qua).');
+        continue;
+      }
+      if (meta.kind === 'image') projectedImages += 1;
+      projectedBytes += file.size;
+      uploadQueue.push({ file: file, meta: meta });
+    }
+
+    if (uploadQueue.length === 0) {
+      if (warnings.length > 0) setUploadStatus('error', warnings[0]);
+      return;
+    }
+
+    var failedError = '';
+    for (var q = 0; q < uploadQueue.length; q++) {
+      var item = uploadQueue[q];
+      var label = 'Đang tải lên (' + (q + 1) + '/' + uploadQueue.length + '): ' + item.file.name + '...';
+      var ok = await uploadSingleAttachment(item.file, item.meta, label, warnings.length > 0);
+      if (!ok && uploadStatusEl && uploadStatusEl.textContent) {
+        failedError = uploadStatusEl.textContent.replace(/×$/, '').trim();
+      }
+    }
+
+    if (failedError) {
+      setUploadStatus('error', failedError);
+    } else if (warnings.length > 0) {
+      setUploadStatus('error', warnings[0]);
     }
   }
 

@@ -55,6 +55,8 @@ export class RunReactLoopRequestDto {
   enableCriticReflection?: boolean;
   // Transient Authorization header forwarded to downstream MCP tools for the active turn.
   authHeader?: string;
+  // Danh sách provider MCP được phép trong turn (truyền xuống ToolContext / Read-Only IPC Bridge).
+  allowedProviders?: string[];
   runtimeContext?: RuntimeContextOptions;
   hasAttachedFiles?: boolean;
   // Các tool calls đã chạy ở vòng trước khi tạm dừng HITL (truyền lại để seed cache & tránh gọi trùng).
