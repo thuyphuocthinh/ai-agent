@@ -6,9 +6,14 @@ describe('tryOffloadPayloadToDisk', () => {
 
   beforeEach(() => {
     mockTmpManager = {
+      getBaseDir: jest.fn().mockReturnValue('/tmp/artifacts'),
       getTurnDir: jest.fn().mockReturnValue('/tmp/artifacts/turn-1'),
       saveJsonToFile: jest.fn().mockResolvedValue('/tmp/artifacts/turn-1/source_query_sql.json'),
       readJsonFromFile: jest.fn(),
+      saveBinaryFile: jest.fn().mockResolvedValue('/tmp/artifacts/turn-1/source_read_csv.txt'),
+      pinTurnDir: jest.fn().mockResolvedValue(undefined),
+      cleanTurnDirIfUnpinned: jest.fn().mockResolvedValue(undefined),
+      listTurnFiles: jest.fn().mockResolvedValue([]),
       cleanTurnDir: jest.fn().mockResolvedValue(undefined),
       cleanExpiredDirs: jest.fn().mockResolvedValue(0),
     };
@@ -108,5 +113,50 @@ describe('tryOffloadPayloadToDisk', () => {
     const envelope = JSON.parse(result as string) as SaveToTmpEnvelopeDto;
     expect(envelope.recordCount).toBe(1);
     expect(envelope.sample).toEqual([singleObj]);
+  });
+
+  it('appends sequential numeric suffix when source_<tool>.json already exists in turn dir', async () => {
+    mockTmpManager.listTurnFiles.mockResolvedValueOnce([
+      'source_sql_query_sales.json',
+    ]);
+    const records = Array.from({ length: 50 }, (_, idx) => ({ id: idx }));
+    const rawText = JSON.stringify(records);
+
+    const result = await tryOffloadPayloadToDisk(
+      'sql.query_sales',
+      rawText,
+      'turn-abc-123',
+      mockTmpManager,
+      100,
+    );
+
+    expect(result).not.toBeNull();
+    expect(mockTmpManager.saveJsonToFile).toHaveBeenCalledWith(
+      'turn-abc-123',
+      'source_sql_query_sales_2.json',
+      records,
+    );
+  });
+
+  it('offloads large raw text/CSV as .txt when allowRawTextOffload is enabled', async () => {
+    const hugeCsv = ['id,name', ...Array.from({ length: 100 }, (_, i) => `${i},row_${i}`)].join('\n');
+
+    const result = await tryOffloadPayloadToDisk(
+      'drive.read_csv',
+      hugeCsv,
+      'turn-csv-1',
+      mockTmpManager,
+      100,
+      { allowRawTextOffload: true },
+    );
+
+    expect(result).not.toBeNull();
+    expect(mockTmpManager.saveBinaryFile).toHaveBeenCalledWith(
+      'turn-csv-1',
+      'source_drive_read_csv.txt',
+      expect.any(Buffer),
+    );
+    const envelope = JSON.parse(result as string) as SaveToTmpEnvelopeDto;
+    expect(envelope.filename).toBe('source_drive_read_csv.txt');
   });
 });

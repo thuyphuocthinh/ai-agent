@@ -431,7 +431,9 @@ describe('ToolCallExecutor', () => {
       expect(rawJson.length).toBeGreaterThan(ORCHESTRATION_CONSTANTS.DIRECT_TO_DISK_CHAR_THRESHOLD);
 
       const mockTmpManager = {
+        getTurnDir: jest.fn((t: string) => `/tmp/artifacts/${t}`),
         saveJsonToFile: jest.fn().mockResolvedValue('/tmp/artifacts/reply-msg-1/source_query_orders.json'),
+        listTurnFiles: jest.fn().mockResolvedValue([]),
       };
 
       mockMcpClient.callTool.mockResolvedValue({
@@ -530,6 +532,7 @@ describe('ToolCallExecutor', () => {
         saveJsonToFile: jest
           .fn()
           .mockResolvedValue('/tmp/artifacts/reply-msg-1/source_q.json'),
+        listTurnFiles: jest.fn().mockResolvedValue([]),
         listTurnArtifacts: jest.fn(),
         readTurnArtifact: jest.fn(),
         cleanupTurn: jest.fn(),

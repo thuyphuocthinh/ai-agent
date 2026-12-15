@@ -42,7 +42,7 @@ export class RunsController {
   @ApiOperation({ summary: 'Tra cứu trạng thái và kết quả Headless Run theo runId' })
   @ApiOkResponse({ description: 'Thông tin trạng thái hiện tại của run' })
   @ApiNotFoundResponse({ description: 'Không tìm thấy run với mã tương ứng' })
-  findOne(@Param('id') id: string): HeadlessRunRecord {
+  findOne(@Param('id') id: string): Promise<HeadlessRunRecord> {
     return this.runsService.getRun(id);
   }
 }

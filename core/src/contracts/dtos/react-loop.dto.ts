@@ -59,6 +59,8 @@ export class RunReactLoopRequestDto {
   allowedProviders?: string[];
   runtimeContext?: RuntimeContextOptions;
   hasAttachedFiles?: boolean;
+  // ID thư mục tạm /tmp/artifacts/{artifactTurnId}/ (trùng messageId ở turn đầu, giữ nguyên khi resume HITL).
+  artifactTurnId?: string;
   // Các tool calls đã chạy ở vòng trước khi tạm dừng HITL (truyền lại để seed cache & tránh gọi trùng).
   priorToolCalls?: ToolCallTraceDto[];
   // Các tool destructive đã được người dùng duyệt & thực thi thành công trong turn hiện tại.

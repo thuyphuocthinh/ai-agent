@@ -70,6 +70,9 @@ describe('MockToolConnectorService — native tools', () => {
       getTurnDir: jest.fn().mockReturnValue('/tmp/ws-turn-42'),
       saveJsonToFile: jest.fn(),
       readJsonFromFile: jest.fn(),
+      pinTurnDir: jest.fn().mockResolvedValue(undefined),
+      cleanTurnDirIfUnpinned: jest.fn().mockResolvedValue(undefined),
+      listTurnFiles: jest.fn().mockResolvedValue([]),
       cleanTurnDir: jest.fn(),
       cleanExpiredDirs: jest.fn(),
     };

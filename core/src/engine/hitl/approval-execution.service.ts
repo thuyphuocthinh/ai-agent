@@ -24,7 +24,13 @@ import {
   EExecutionEngineMode,
 } from '../../contracts/engine/execution-engine.interface';
 import { ActionAuditService, EReviewerType, EPolicyVerdict } from '../../security';
-import { IToolProvider, TOOL_PROVIDER } from '../../contracts';
+import {
+  ARTIFACT_TMP_MANAGER,
+  type IArtifactTmpManager,
+  IToolProvider,
+  TOOL_PROVIDER,
+} from '../../contracts';
+import { resolveCheckpointArtifactTurnId } from './utils/hitl-artifact.util';
 
 /**
  * ApprovalExecutionService
@@ -56,6 +62,9 @@ export class ApprovalExecutionService {
     @Optional()
     @Inject(TOOL_PROVIDER)
     private readonly toolProvider?: IToolProvider,
+    @Optional()
+    @Inject(ARTIFACT_TMP_MANAGER)
+    private readonly tmpManager?: IArtifactTmpManager,
   ) {}
 
   async processApprovalJob(data: IProcessApprovalJobData): Promise<void> {
@@ -209,6 +218,31 @@ export class ApprovalExecutionService {
       });
       stopHeartbeat?.();
       await this.eventLog?.finish(replyMessageId, finalStatus);
+      await this.cleanCheckpointArtifactsSafely(checkpoint);
+    }
+  }
+
+  private async cleanCheckpointArtifactsSafely(
+    checkpoint: CheckpointResponseDto,
+  ): Promise<void> {
+    if (!this.tmpManager) {
+      return;
+    }
+    const artifactTurnId = resolveCheckpointArtifactTurnId(checkpoint);
+    try {
+      if (artifactTurnId) {
+        await this.tmpManager.cleanTurnDirIfUnpinned(
+          artifactTurnId,
+          checkpoint.replyMessageId,
+        );
+      }
+      if (artifactTurnId !== checkpoint.replyMessageId) {
+        await this.tmpManager.cleanTurnDirIfUnpinned(checkpoint.replyMessageId);
+      }
+    } catch (error: unknown) {
+      this.logger.warn(
+        `cleanCheckpointArtifactsSafely() failed for checkpoint ${checkpoint.id}: ${(error as Error).message}`,
+      );
     }
   }
 

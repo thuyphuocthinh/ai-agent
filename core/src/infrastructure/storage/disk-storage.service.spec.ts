@@ -1,7 +1,13 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
-import { NotFoundException, BadRequestException } from '@nestjs/common';
+import { ATTACHMENT_CONSTANTS } from '@agent/core/constants';
+import {
+  BadRequestException,
+  ForbiddenException,
+  NotFoundException,
+  PayloadTooLargeException,
+} from '@nestjs/common';
 import { DiskStorageService } from './disk-storage.service';
 
 describe('DiskStorageService', () => {
@@ -91,5 +97,75 @@ describe('DiskStorageService', () => {
     expect(xlsxFile.contentType).toBe(
       'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     );
+  });
+
+  it('ký và xác thực HMAC token hợp lệ, chặn token sai hoặc đã hết hạn bằng ForbiddenException', async () => {
+    process.env.LOCAL_STORAGE_SIGNING_SECRET = 'test-hmac-secret-key';
+    const signedService = new DiskStorageService();
+    try {
+      const presigned = await signedService.createPresignedUploadUrl({
+        filename: 'report.csv',
+        contentType: 'text/csv',
+        folder: 'attachments',
+        expiresInSeconds: 600,
+      });
+
+      const parsedUrl = new URL(presigned.uploadUrl);
+      const token = parsedUrl.searchParams.get('token') ?? undefined;
+      const expires = parsedUrl.searchParams.get('expires') ?? undefined;
+      expect(token).toBeDefined();
+      expect(expires).toBeDefined();
+
+      expect(() =>
+        signedService.verifySignedAccess(presigned.key, token, expires),
+      ).not.toThrow();
+
+      expect(() =>
+        signedService.verifySignedAccess(presigned.key, 'forged-token', expires),
+      ).toThrow(ForbiddenException);
+
+      const expiredMs = String(Date.now() - 1000);
+      expect(() =>
+        signedService.verifySignedAccess(presigned.key, token, expiredMs),
+      ).toThrow(ForbiddenException);
+    } finally {
+      delete process.env.LOCAL_STORAGE_SIGNING_SECRET;
+    }
+  });
+
+  it('ngắt stream vượt 10MB bằng PayloadTooLargeException và xóa file tạm ghi dở', async () => {
+    const oversizedChunk = Buffer.alloc(ATTACHMENT_CONSTANTS.MAX_FILE_BYTES + 128);
+    const oversizedStream = {
+      async *[Symbol.asyncIterator]() {
+        yield oversizedChunk;
+      },
+    };
+
+    await expect(
+      service.saveStream('attachments/too-big.csv', oversizedStream, 'text/csv'),
+    ).rejects.toThrow(PayloadTooLargeException);
+
+    const partialPath = path.join(testDir, 'attachments', 'too-big.csv');
+    expect(fs.existsSync(partialPath)).toBe(false);
+  });
+
+  it('cleanExpiredFiles chỉ xóa file quá hạn TTL và giữ file mới', async () => {
+    const okStream = {
+      async *[Symbol.asyncIterator]() {
+        yield Buffer.from('ok');
+      },
+    };
+    await service.saveStream('attachments/old.csv', okStream, 'text/csv');
+    await service.saveStream('attachments/fresh.csv', okStream, 'text/csv');
+
+    const oldPath = path.join(testDir, 'attachments', 'old.csv');
+    const freshPath = path.join(testDir, 'attachments', 'fresh.csv');
+    const threeHoursAgo = new Date(Date.now() - 3 * 60 * 60 * 1000);
+    fs.utimesSync(oldPath, threeHoursAgo, threeHoursAgo);
+
+    const removedCount = await service.cleanExpiredFiles(60 * 60 * 1000);
+    expect(removedCount).toBe(1);
+    expect(fs.existsSync(oldPath)).toBe(false);
+    expect(fs.existsSync(freshPath)).toBe(true);
   });
 });

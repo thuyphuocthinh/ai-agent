@@ -36,6 +36,8 @@ export interface IProcessAiTriggerJobData {
   enableCriticReflection?: boolean;
   /** Optional user-attached files staged into turn artifact workspace (/tmp/artifacts/{turnId}/). */
   attachedFiles?: ITurnAttachmentRef[];
+  /** Optional original turn workspace ID preserved across HITL checkpoint resume. */
+  artifactTurnId?: string;
 }
 
 export interface IProcessApprovalJobData {

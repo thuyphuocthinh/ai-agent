@@ -1,3 +1,4 @@
+import { ForbiddenException } from '@nestjs/common';
 import { StorageController } from './storage.controller';
 import { IStorageService } from '../../../contracts';
 import { BYPASS_TRANSFORM_KEY } from '../decorators/bypass-transform.decorator';
@@ -90,5 +91,42 @@ describe('StorageController', () => {
     });
     await controller.getLocalFile('attachments', 'orders.csv', mockRes);
     expect(mockRes.setHeader).toHaveBeenCalledWith('Content-Type', 'text/csv');
+  });
+
+  it('kiểm tra verifySignedAccess trên PUT và GET khi storageService cung cấp cơ chế xác thực chữ ký', async () => {
+    const verifySignedAccess = jest
+      .fn()
+      .mockImplementationOnce(() => undefined)
+      .mockImplementationOnce(() => {
+        throw new ForbiddenException('Chữ ký truy cập storage không hợp lệ.');
+      });
+    mockStorageService.verifySignedAccess = verifySignedAccess;
+
+    const mockPutReq = {} as unknown as IncomingMessage;
+    await controller.uploadLocalFile(
+      'attachments',
+      'signed.csv',
+      'text/csv',
+      mockPutReq,
+      'valid-sig',
+      '9999999999999',
+    );
+    expect(verifySignedAccess).toHaveBeenCalledWith(
+      'attachments/signed.csv',
+      'valid-sig',
+      '9999999999999',
+    );
+
+    const mockRes = { setHeader: jest.fn() } as unknown as ServerResponse;
+    await expect(
+      controller.getLocalFile(
+        'attachments',
+        'signed.csv',
+        mockRes,
+        'bad-sig',
+        '9999999999999',
+      ),
+    ).rejects.toThrow(ForbiddenException);
+    expect(mockStorageService.getFile).not.toHaveBeenCalled();
   });
 });

@@ -1287,7 +1287,7 @@ describe('TurnResolverService (Plan-and-Execute, xem accuracy.md)', () => {
     const result = await resolve();
 
     expect(mockCheckpointPause.pauseForApproval).toHaveBeenCalledWith(
-      data,
+      expect.objectContaining({ ...data, artifactTurnId: 'reply-1' }),
       'có bao nhiêu bảng?',
       [],
       [],
@@ -1339,7 +1339,7 @@ describe('TurnResolverService (Plan-and-Execute, xem accuracy.md)', () => {
     await resolve();
 
     expect(mockCheckpointPause.pauseForApproval).toHaveBeenCalledWith(
-      data,
+      expect.objectContaining({ ...data, artifactTurnId: 'reply-1' }),
       'có bao nhiêu bảng?',
       // Round MỚI chứa dữ liệu tool đọc đã chạy xong — KHÔNG bị mất chỉ vì
       // tool huỷ (nguy hiểm) cùng lượt đó bị chặn ngay sau.
@@ -1396,7 +1396,7 @@ describe('TurnResolverService (Plan-and-Execute, xem accuracy.md)', () => {
     await resolve();
 
     expect(mockCheckpointPause.pauseForApproval).toHaveBeenCalledWith(
-      data,
+      expect.objectContaining({ ...data, artifactTurnId: 'reply-1' }),
       'có bao nhiêu bảng?',
       [], // rounds KHÔNG có round nào thêm — không có gì để giữ lại.
       [],
@@ -1926,7 +1926,7 @@ describe('TurnResolverService (Plan-and-Execute, xem accuracy.md)', () => {
 
       expect(mockReactLoop.run).not.toHaveBeenCalled();
       expect(mockCheckpointPause.pauseForClarification).toHaveBeenCalledWith(
-        data,
+        expect.objectContaining({ ...data, artifactTurnId: 'reply-1' }),
         'có bao nhiêu bảng?',
         [],
         [],
@@ -1958,7 +1958,7 @@ describe('TurnResolverService (Plan-and-Execute, xem accuracy.md)', () => {
       await resolve();
 
       expect(mockCheckpointPause.pauseForClarification).toHaveBeenCalledWith(
-        data,
+        expect.objectContaining({ ...data, artifactTurnId: 'reply-1' }),
         'có bao nhiêu bảng?',
         [],
         [],

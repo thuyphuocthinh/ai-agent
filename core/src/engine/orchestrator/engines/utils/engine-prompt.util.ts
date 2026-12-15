@@ -2,6 +2,8 @@
 import {
   ELICITATION_FOLLOWUP_HEADER,
   ELICITATION_FOLLOWUP_INSTRUCTIONS,
+  HITL_ARTIFACTS_HEADER,
+  HITL_ARTIFACTS_INSTRUCTION,
   LLM_ELICITATION_RESUME_HEADER,
   LLM_ELICITATION_RESUME_INSTRUCTIONS,
   EStepExecutionStatus,
@@ -106,9 +108,23 @@ export function buildApprovalFollowUpPrompt(input: {
   toolName: string;
   resultText: string;
   priorToolCalls?: readonly ToolCallTraceDto[];
+  artifactTurnId?: string;
+  remainingArtifacts?: readonly string[];
 }): string {
-  const { originalPrompt, provider, toolName, resultText, priorToolCalls } = input;
+  const {
+    originalPrompt,
+    provider,
+    toolName,
+    resultText,
+    priorToolCalls,
+    artifactTurnId,
+    remainingArtifacts = [],
+  } = input;
   const priorSection = buildPriorCompletedStepsSection(priorToolCalls);
+  const artifactsSection = buildRemainingArtifactsSection(
+    artifactTurnId,
+    remainingArtifacts,
+  );
 
   return [
     '[BỐI CẢNH TIẾN ĐỘ THỰC THI]:',
@@ -116,12 +132,31 @@ export function buildApprovalFollowUpPrompt(input: {
     `- Hành động rủi ro "${provider}.${toolName}" ĐÃ ĐƯỢC NGƯỜI DÙNG PHÊ DUYỆT VÀ ĐÃ THỰC THI THÀNH CÔNG trên hệ thống.`,
     `- Kết quả thực thi thực tế: ${resultText.slice(0, FOLLOW_UP_RESULT_MAX_CHARS)}`,
     ...priorSection,
+    ...artifactsSection,
     '',
     '[CHỈ DẪN TIẾP TỤC]:',
     `1. TUYỆT ĐỐI KHÔNG gọi lại hành động "${toolName}" hoặc các bước đã hoàn tất trước đó (dữ liệu đã được ghi nhận trên hệ thống).`,
     '2. Nếu trong yêu cầu ban đầu CÒN BƯỚC TIẾP THEO (ví dụ: gửi thông báo Slack/Email, tổng hợp thêm...), hãy tiếp tục sử dụng công cụ phù hợp để hoàn tất.',
     '3. Nếu TẤT CẢ CÁC BƯỚC ĐÃ XONG, hãy viết câu trả lời hoàn chỉnh để báo cáo kết quả cho người dùng.',
   ].join('\n');
+}
+
+function buildRemainingArtifactsSection(
+  artifactTurnId: string | undefined,
+  remainingArtifacts: readonly string[],
+): string[] {
+  if (!artifactTurnId || remainingArtifacts.length === 0) {
+    return [];
+  }
+  return [
+    '',
+    HITL_ARTIFACTS_HEADER,
+    `- turnId: ${artifactTurnId}`,
+    ...remainingArtifacts.map(
+      (file) => `  • /tmp/artifacts/${artifactTurnId}/${file}`,
+    ),
+    `- ${HITL_ARTIFACTS_INSTRUCTION}`,
+  ];
 }
 
 // Prompt của lượt chạy tiếp sau khi người dùng hoàn tất liên kết OAuth cho provider bị thiếu quyền.

@@ -1238,4 +1238,94 @@ describe('AutonomousEngine — HITL resume turnContext & authHeader (AC-14 & AC-
       }),
     ]);
   });
+
+  it('pins compute provider in selectFrontlineAgents when >3 providers exist and forwards artifactTurnId on resume', async () => {
+    const reactLoop = { run: jest.fn().mockResolvedValue({ answer: 'ok', toolCalls: [] }) };
+    const cancellation = { isCancelled: jest.fn().mockResolvedValue(false) };
+    const checkpointPause = { pauseForApproval: jest.fn(), pauseForClarification: jest.fn() };
+    const ranking = {
+      rankAgentsForPrompt: jest.fn(async (_prompt, connected: AvailableAgentDto[]) => ({
+        shown: connected.filter((a) => a.provider !== 'compute').slice(0, 3),
+        omittedCount: 1,
+      })),
+    };
+    const callToolProvider = { callTool: jest.fn().mockResolvedValue({ isError: false, content: [{ type: 'text', text: '{"ok":true}' }] }) };
+    const mockTmpManager = {
+      getBaseDir: jest.fn().mockReturnValue('/tmp/artifacts'),
+      getTurnDir: jest.fn().mockReturnValue('/tmp/artifacts/turn-pinned-1'),
+      saveJsonToFile: jest.fn(),
+      readJsonFromFile: jest.fn(),
+      pinTurnDir: jest.fn(),
+      cleanTurnDirIfUnpinned: jest.fn(),
+      listTurnFiles: jest.fn().mockResolvedValue(['cleaned.csv', 'source_orders.json']),
+      cleanTurnDir: jest.fn(),
+      cleanExpiredDirs: jest.fn(),
+    };
+    const pinnedEngine = new AutonomousEngine(
+      reactLoop as never,
+      cancellation as never,
+      checkpointPause as never,
+      { incrementBehaviorSignal: jest.fn() } as never,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      callToolProvider as never,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      ranking as never,
+      mockTmpManager,
+    );
+    const fourProviders: AvailableAgentDto[] = [
+      { provider: 'sql_server', label: 'SQL', description: 'SQL DB', connected: true },
+      { provider: 'google_sheets', label: 'Sheets', description: 'Sheets', connected: true },
+      { provider: 'slack', label: 'Slack', description: 'Slack', connected: true },
+      { provider: 'compute', label: 'Compute', description: 'Python Sandbox', connected: true },
+    ];
+    await pinnedEngine.execute({
+      data: {
+        userId: 'user-1',
+        channelId: 'conv-1',
+        workspaceId: 'ws-1',
+        messageId: 'msg-pin-1',
+        artifactTurnId: 'turn-pinned-1',
+        attachedFiles: [{ url: 'http://localhost:3000/api/storage/local/attachments/a.csv' }],
+      },
+      replyMessageId: 'reply-pin-1',
+      prompt: 'Chuẩn hóa file đính kèm',
+      agents: fourProviders,
+      history: [],
+    });
+    expect(reactLoop.run).toHaveBeenCalledWith(
+      expect.objectContaining({ artifactTurnId: 'turn-pinned-1', providers: expect.arrayContaining(['compute']) }),
+      undefined,
+    );
+
+    await pinnedEngine.resume({
+      id: 'cp-res-1',
+      kind: ECheckpointKind.APPROVAL,
+      replyMessageId: 'approval-msg-9',
+      userId: 'user-1',
+      channelId: 'conv-1',
+      workspaceId: 'ws-1',
+      botUserId: 'bot-1',
+      channelType: 'direct',
+      originalPrompt: 'Chuẩn hóa file đính kèm',
+      pendingTool: { provider: 'google_sheets', name: 'batch_update_values', args: {} },
+      roundsSoFar: [],
+      toolCalls: [],
+      remainingSteps: [],
+      history: [],
+      turnContext: { artifactTurnId: 'turn-pinned-1' },
+    } as never);
+    expect(reactLoop.run).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        artifactTurnId: 'turn-pinned-1',
+        prompt: expect.stringContaining('/tmp/artifacts/turn-pinned-1/cleaned.csv'),
+      }),
+      undefined,
+    );
+  });
 });

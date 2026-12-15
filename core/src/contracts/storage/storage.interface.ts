@@ -35,4 +35,5 @@ export interface IStorageService {
     contentType: string,
   ): Promise<{ status: string; key: string }>;
   getFile(key: string): Promise<IStoredBinaryFile>;
+  verifySignedAccess?(key: string, token?: string, expires?: string): void;
 }

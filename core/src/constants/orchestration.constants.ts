@@ -60,6 +60,8 @@ export const ORCHESTRATION_CONSTANTS = {
   // tải) làm cả turn "Đang xử lý..." vô thời hạn, không bao giờ rơi vào nhánh
   // lỗi để báo cho user.
   LLM_CALL_TIMEOUT_MS: 30_000,
+  // Trần thời gian cho lượt gọi LLM khi có file đính kèm / compute Python (sinh script dài).
+  COMPUTE_LLM_CALL_TIMEOUT_MS: 60_000,
   // Bug thật đã gặp: 1 lệnh gọi LLM (plan/evaluate/synthesize/ReactLoop
   // sendMessage) treo im lặng (0 token, 0 tool_call) đúng 30s rồi timeout, dù
   // model vừa chạy mượt cho bước trước đó vài giây — nhiều khả năng 1 lần
@@ -83,6 +85,8 @@ export const ORCHESTRATION_CONSTANTS = {
   // callWithReconnect() trong mcp-client.service.ts — lỗi TIMEOUT giờ không
   // retry nữa, vì query/data vốn chậm thì gọi lại y hệt cũng chậm y hệt).
   MCP_CALL_TIMEOUT_MS: 65_000,
+  // Trần thời gian cho các MCP provider nặng về I/O / compute (Python sandbox, Drive/Sheets batch).
+  COMPUTE_MCP_CALL_TIMEOUT_MS: 120_000,
   // Giai đoạn 3 (HITL), Step 8 — checkpoint pending quá 24h chưa được duyệt/từ
   // chối thì CheckpointCleanupService tự reject, tránh 1 checkpoint bị bỏ
   // quên treo "pending" vĩnh viễn.
@@ -116,6 +120,8 @@ export const ORCHESTRATION_CONSTANTS = {
   // MAX_CONCURRENT_MCP_CALLS_PER_PROVIDER + circuit breaker riêng, không phải
   // con số này.
   AI_ORCHESTRATION_QUEUE_CONCURRENCY: 30,
+  // Thời gian giữ lock BullMQ cho mỗi job orchestration (đủ dài cho turn ETL multi-tool).
+  AI_ORCHESTRATION_QUEUE_LOCK_DURATION_MS: 180_000,
   // Backpressure/Admission control — waiting+active job của AI_ORCHESTRATION_QUEUE
   // vượt ngưỡng này thì từ chối enqueue thêm (báo "đang bận") thay vì để hàng
   // đợi phình vô hạn (quá tải là dồn ứ chứ không tự xử lý nhanh hơn ngay cả
@@ -229,6 +235,10 @@ export const ORCHESTRATION_CONSTANTS = {
   ARTIFACT_SHORT_ID_LENGTH: 8,
   ARTIFACT_JSON_SAMPLE_COUNT: 2,
   ARTIFACT_TEXT_PREVIEW_LINES: 5,
+  // Thời gian giữ file upload cục bộ trên DiskStorage (data/storage) trước khi dọn.
+  DISK_STORAGE_TTL_HOURS: 48,
+  // Giới hạn số lượng entry giữ trong RAM cache của ToolOutputCompressor.
+  TOOL_COMPRESSOR_MAX_ENTRIES: 200,
 };
 
 export const USER_INPUT_ELICITATION_TOOL_NAME = 'request_user_input';

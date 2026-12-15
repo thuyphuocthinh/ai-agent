@@ -69,6 +69,8 @@ import { SupervisorService } from '../../supervisor/supervisor.service';
 import { AgentRankingService } from '../../supervisor/agent-ranking.service';
 import { AgentDiscoveryService } from '../../discovery/agent-discovery.service';
 import {
+  ARTIFACT_TMP_MANAGER,
+  type IArtifactTmpManager,
   IToolProvider,
   TOOL_PROVIDER,
   IStreamSink,
@@ -87,6 +89,7 @@ import { runCancellable } from '../../cancellation/cancellable-run.util';
 import { SPAWN_SUBAGENT_TOOL_SCHEMA } from '../../../contracts/engine/sub-agent-spawner.interface';
 import { CachedService } from '../../../infrastructure/redis/cached.service';
 import { LlmStrategyFactory } from '../../strategy/llm-strategy.factory';
+import { preserveRequiredFrontlineAgents } from './utils/frontline-agent-pin.util';
 
 /**
  * AutonomousEngine
@@ -133,6 +136,9 @@ export class AutonomousEngine implements IExecutionEngine {
     private readonly llmFactory?: LlmStrategyFactory,
     @Optional()
     private readonly agentRanking?: AgentRankingService,
+    @Optional()
+    @Inject(ARTIFACT_TMP_MANAGER)
+    private readonly tmpManager?: IArtifactTmpManager,
   ) {}
 
   canHandle(context: EngineRoutingContext): boolean {
@@ -169,6 +175,7 @@ export class AutonomousEngine implements IExecutionEngine {
   private async selectFrontlineAgents(
     prompt: string,
     agents: AvailableAgentDto[],
+    hasAttachedFiles = false,
   ): Promise<AvailableAgentDto[]> {
     const connectedAgents = agents.filter((a) => a.connected !== false);
     const jitAuthCandidates = agents.filter((a) => a.connected === false);
@@ -184,7 +191,12 @@ export class AutonomousEngine implements IExecutionEngine {
         connectedAgents,
         ORCHESTRATION_CONSTANTS.MAX_FRONTLINE_AGENTS_BEFORE_RANKING,
       );
-      selected = ranked.shown;
+      selected = preserveRequiredFrontlineAgents(
+        ranked.shown,
+        connectedAgents,
+        prompt,
+        hasAttachedFiles,
+      );
       if (ranked.omittedCount > 0) {
         this.logger.log(
           `[AutonomousEngine] Frontline Tool RAG: Chọn ${selected.length} agents (${selected.map((a) => a.provider).join(', ')}), ẩn ${ranked.omittedCount} agents để tiết kiệm tokens`,
@@ -269,7 +281,14 @@ export class AutonomousEngine implements IExecutionEngine {
 
   private async executeFrontlineReAct(context: EngineExecutionContext): Promise<AnswerResult> {
     const { data, replyMessageId, prompt, agents, history, signal } = context;
-    const effectiveAgents = await this.selectFrontlineAgents(prompt, agents ?? []);
+    const hasAttachedFiles = Boolean(
+      data.attachedFiles && data.attachedFiles.length > 0,
+    );
+    const effectiveAgents = await this.selectFrontlineAgents(
+      prompt,
+      agents,
+      hasAttachedFiles,
+    );
 
     const connectedProviders = effectiveAgents.map((a) => a.provider);
     const primaryProvider = connectedProviders[0] ?? NATIVE_TOOL_PROVIDER;
@@ -289,6 +308,7 @@ export class AutonomousEngine implements IExecutionEngine {
       providers: connectedProviders.length > 0 ? connectedProviders : [primaryProvider],
       ...buildReactRequestIdentity(data),
       messageId: replyMessageId,
+      artifactTurnId: data.artifactTurnId || replyMessageId,
       history,
       ...(context.contextSummary ? { contextSummary: context.contextSummary } : {}),
       ...(data.runtimeContext ? { runtimeContext: data.runtimeContext } : {}),
@@ -703,6 +723,9 @@ export class AutonomousEngine implements IExecutionEngine {
         ? { runtimeContext: turnContext.runtimeContext }
         : {}),
       ...(turnContext?.model ? { model: turnContext.model } : {}),
+      ...(turnContext?.artifactTurnId
+        ? { artifactTurnId: turnContext.artifactTurnId }
+        : {}),
       ...(turnContext?.enableCriticReflection !== undefined
         ? { enableCriticReflection: turnContext.enableCriticReflection }
         : {}),
@@ -1063,6 +1086,22 @@ export class AutonomousEngine implements IExecutionEngine {
     return this.execute(context);
   }
 
+  private async loadRemainingArtifactsSafely(
+    artifactTurnId: string | undefined,
+  ): Promise<string[]> {
+    if (!this.tmpManager || !artifactTurnId) {
+      return [];
+    }
+    try {
+      return await this.tmpManager.listTurnFiles(artifactTurnId);
+    } catch (error: unknown) {
+      this.logger.warn(
+        `loadRemainingArtifactsSafely() failed for ${artifactTurnId}: ${(error as Error).message}`,
+      );
+      return [];
+    }
+  }
+
   private async resumeReActApproval(
     checkpoint: CheckpointResponseDto,
     agents: AvailableAgentDto[],
@@ -1108,12 +1147,20 @@ export class AutonomousEngine implements IExecutionEngine {
       },
     ];
 
+    const artifactTurnId = checkpoint.turnContext
+      ? checkpoint.turnContext.artifactTurnId
+      : undefined;
+    const remainingArtifacts =
+      await this.loadRemainingArtifactsSafely(artifactTurnId);
+
     const followUpPrompt = buildApprovalFollowUpPrompt({
       originalPrompt: checkpoint.originalPrompt,
       provider: pendingTool.provider,
       toolName: pendingTool.name,
       resultText: toolResultText,
       priorToolCalls: checkpoint.toolCalls ?? [],
+      artifactTurnId,
+      remainingArtifacts,
     });
 
     const context: EngineExecutionContext = {

@@ -5,6 +5,7 @@ import {
   Get,
   Body,
   Param,
+  Query,
   Headers,
   Inject,
   HttpCode,
@@ -54,8 +55,14 @@ export class StorageController {
     @Param('filename') filename: string,
     @Headers('content-type') contentType: string = 'application/octet-stream',
     @Req() req: IncomingMessage,
+    @Query('token') token?: string,
+    @Query('expires') expires?: string,
   ): Promise<{ status: string; key: string }> {
-    return this.storageService.saveStream(`${folder}/${filename}`, req, contentType);
+    const key = `${folder}/${filename}`;
+    if (this.storageService.verifySignedAccess) {
+      this.storageService.verifySignedAccess(key, token, expires);
+    }
+    return this.storageService.saveStream(key, req, contentType);
   }
 
   @Get('local/:folder/:filename')
@@ -64,8 +71,14 @@ export class StorageController {
     @Param('folder') folder: string,
     @Param('filename') filename: string,
     @Res({ passthrough: true }) res: ServerResponse,
+    @Query('token') token?: string,
+    @Query('expires') expires?: string,
   ): Promise<StreamableFile> {
-    const file = await this.storageService.getFile(`${folder}/${filename}`);
+    const key = `${folder}/${filename}`;
+    if (this.storageService.verifySignedAccess) {
+      this.storageService.verifySignedAccess(key, token, expires);
+    }
+    const file = await this.storageService.getFile(key);
     res.setHeader('Content-Type', file.contentType);
     return new StreamableFile(file.buffer);
   }

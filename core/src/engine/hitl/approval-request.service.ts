@@ -11,9 +11,12 @@ import { MessageClientService } from '../streaming/message-client.service';
 import { AgentStreamService } from '../streaming/agent-stream.service';
 import { CheckpointService } from './checkpoint.service';
 import {
+  ARTIFACT_TMP_MANAGER,
+  type IArtifactTmpManager,
   OrchestrationCheckpointStatus,
   PendingToolCall,
 } from '../../contracts';
+import { resolveCheckpointArtifactTurnId } from './utils/hitl-artifact.util';
 import {
   CheckpointResponseDto,
   ClaimCheckpointRequestDto,
@@ -51,6 +54,9 @@ export class ApprovalRequestService {
     @Optional()
     @Inject(HITL_EDIT_RECORDER)
     private readonly hitlEditRecorder?: IHitlEditRecorder,
+    @Optional()
+    @Inject(ARTIFACT_TMP_MANAGER)
+    private readonly tmpManager?: IArtifactTmpManager,
   ) { }
 
   async findPendingCheckpoint(
@@ -277,6 +283,29 @@ export class ApprovalRequestService {
           ),
         );
       await this.eventLog?.finish(replyMessageId, finalStatus);
+      await this.cleanCheckpointArtifactsSafely(checkpoint);
+    }
+  }
+
+  private async cleanCheckpointArtifactsSafely(
+    checkpoint: CheckpointResponseDto,
+  ): Promise<void> {
+    if (!this.tmpManager) {
+      return;
+    }
+    const artifactTurnId = resolveCheckpointArtifactTurnId(checkpoint);
+    if (!artifactTurnId) {
+      return;
+    }
+    try {
+      await this.tmpManager.cleanTurnDirIfUnpinned(
+        artifactTurnId,
+        checkpoint.replyMessageId,
+      );
+    } catch (error: unknown) {
+      this.logger.warn(
+        `cleanCheckpointArtifactsSafely() failed for checkpoint ${checkpoint.id}: ${(error as Error).message}`,
+      );
     }
   }
 }

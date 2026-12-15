@@ -22,6 +22,7 @@ import {
 } from '../../contracts/engine/llm-strategy.interface';
 
 import { withLlmRetry } from './utils/with-llm-retry.util';
+import { isComputeCapableTurn } from './utils/tool-execution.util';
 import { CircuitBreakerService } from '../../infrastructure/resilience/circuit-breaker.service';
 import { ToolRepeatGuard } from './guards/tool-repeat-guard';
 import { ResponseCriticGate } from './guards/response-critic.gate';
@@ -400,6 +401,9 @@ export class ReactLoopRun {
         onTok(chunk);
       };
     }
+    const timeoutMs = isComputeCapableTurn(this.dto)
+      ? ORCHESTRATION_CONSTANTS.COMPUTE_LLM_CALL_TIMEOUT_MS
+      : ORCHESTRATION_CONSTANTS.LLM_CALL_TIMEOUT_MS;
     return this.circuitBreaker.run(
       `llm:${this.strategy.id}`,
       () =>
@@ -408,8 +412,8 @@ export class ReactLoopRun {
             streamedAnything = false;
             return this.session.sendMessage(input, trackedOnTok, attemptSignal);
           },
-          ORCHESTRATION_CONSTANTS.LLM_CALL_TIMEOUT_MS,
-          `ReactLoop sendMessage() timeout sau ${ORCHESTRATION_CONSTANTS.LLM_CALL_TIMEOUT_MS / 1000}s (provider=${this.dto.provider}, model=${this.model})`,
+          timeoutMs,
+          `ReactLoop sendMessage() timeout sau ${timeoutMs / 1000}s (provider=${this.dto.provider}, model=${this.model})`,
           { signal: this.signal, canRetry: () => !streamedAnything },
         ),
       this.signal,

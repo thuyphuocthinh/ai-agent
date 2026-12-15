@@ -313,5 +313,125 @@ describe('Tool Connectors', () => {
         }
       });
     });
+
+    describe('resilience retry safety', () => {
+      it('does not retry when callTool throws a timeout error', async () => {
+        const testProvider = '__test_timeout_provider__';
+        AGENT_REGISTRY[testProvider] = {
+          name: testProvider,
+          description: 'test',
+          endpoint: 'http://localhost:9998/mcp',
+        };
+
+        const callTool = jest
+          .fn()
+          .mockRejectedValue(new Error('MCP callTool() timeout sau 120s'));
+        const listTools = jest.fn(async () => ({
+          tools: [
+            {
+              name: 'read_item',
+              description: '',
+              inputSchema: {},
+              annotations: { readOnlyHint: true },
+            },
+          ],
+        }));
+
+        const connectorInternal = connector as unknown as {
+          getClient: (provider: string, ownerId?: string) => Promise<unknown>;
+        };
+        jest
+          .spyOn(connectorInternal, 'getClient')
+          .mockResolvedValue({ listTools, callTool });
+
+        try {
+          await connector.getTools(testProvider);
+          await expect(
+            connector.callTool({
+              provider: testProvider,
+              name: 'read_item',
+              args: {},
+            }),
+          ).rejects.toThrow(/timeout/i);
+          expect(callTool).toHaveBeenCalledTimes(1);
+        } finally {
+          delete AGENT_REGISTRY[testProvider];
+          jest.restoreAllMocks();
+        }
+      });
+
+      it('executes non-readOnly tools only once while retrying readOnlyHint=true tools up to 3 times', async () => {
+        const testProvider = '__test_retry_policy_provider__';
+        AGENT_REGISTRY[testProvider] = {
+          name: testProvider,
+          description: 'test',
+          endpoint: 'http://localhost:9997/mcp',
+        };
+
+        const writeTool = jest
+          .fn()
+          .mockRejectedValue(new Error('ECONNRESET temporary network error'));
+        const readTool = jest
+          .fn()
+          .mockRejectedValueOnce(new Error('ECONNRESET 1'))
+          .mockRejectedValueOnce(new Error('ECONNRESET 2'))
+          .mockResolvedValueOnce({
+            isError: false,
+            content: [{ type: 'text', text: 'recovered' }],
+          });
+        const callTool = jest.fn(async (req: { name: string }) => {
+          if (req.name === 'write_item') {
+            return writeTool(req);
+          }
+          return readTool(req);
+        });
+        const listTools = jest.fn(async () => ({
+          tools: [
+            {
+              name: 'read_item',
+              description: '',
+              inputSchema: {},
+              annotations: { readOnlyHint: true },
+            },
+            {
+              name: 'write_item',
+              description: '',
+              inputSchema: {},
+              annotations: { readOnlyHint: false },
+            },
+          ],
+        }));
+
+        const connectorInternal = connector as unknown as {
+          getClient: (provider: string, ownerId?: string) => Promise<unknown>;
+        };
+        jest
+          .spyOn(connectorInternal, 'getClient')
+          .mockResolvedValue({ listTools, callTool });
+
+        try {
+          await connector.getTools(testProvider);
+          await expect(
+            connector.callTool({
+              provider: testProvider,
+              name: 'write_item',
+              args: {},
+            }),
+          ).rejects.toThrow(/ECONNRESET/);
+          expect(writeTool).toHaveBeenCalledTimes(1);
+
+          const res = await connector.callTool({
+            provider: testProvider,
+            name: 'read_item',
+            args: {},
+          });
+          expect(readTool).toHaveBeenCalledTimes(3);
+          expect(res.content?.[0]?.text).toBe('recovered');
+        } finally {
+          delete AGENT_REGISTRY[testProvider];
+          jest.restoreAllMocks();
+        }
+      });
+    });
   });
 });

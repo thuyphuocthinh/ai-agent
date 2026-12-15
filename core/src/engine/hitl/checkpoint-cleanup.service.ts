@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import {
   EAgentStreamStepType,
@@ -8,8 +8,13 @@ import {
 import { CheckpointService } from './checkpoint.service';
 import { MessageClientService } from '../streaming/message-client.service';
 import { AgentStreamService } from '../streaming/agent-stream.service';
-import { OrchestrationCheckpointStatus } from '../../contracts';
+import {
+  ARTIFACT_TMP_MANAGER,
+  type IArtifactTmpManager,
+  OrchestrationCheckpointStatus,
+} from '../../contracts';
 import { CheckpointResponseDto } from '../../contracts/dtos/checkpoint.dto';
+import { resolveCheckpointArtifactTurnId } from './utils/hitl-artifact.util';
 
 /**
  * Giai đoạn 3 (HITL), Step 8 — checkpoint pending quá hạn (mặc định 24h, xem
@@ -24,6 +29,9 @@ export class CheckpointCleanupService {
     private readonly checkpoint: CheckpointService,
     private readonly messageClient: MessageClientService,
     private readonly agentStream: AgentStreamService,
+    @Optional()
+    @Inject(ARTIFACT_TMP_MANAGER)
+    private readonly tmpManager?: IArtifactTmpManager,
   ) {}
 
   @Cron(CronExpression.EVERY_HOUR, { name: 'expire-orchestration-checkpoints' })
@@ -85,7 +93,12 @@ export class CheckpointCleanupService {
   private async expireOne(
     checkpoint: Pick<
       CheckpointResponseDto,
-      'id' | 'replyMessageId' | 'userId' | 'channelId' | 'channelType'
+      | 'id'
+      | 'replyMessageId'
+      | 'userId'
+      | 'channelId'
+      | 'channelType'
+      | 'turnContext'
     >,
   ): Promise<void> {
     const { claimed } = await this.checkpoint.claim({
@@ -108,6 +121,7 @@ export class CheckpointCleanupService {
       },
       { type: EAgentStreamStepType.DONE },
     );
+    await this.cleanCheckpointArtifactsSafely(checkpoint);
   }
 
   // Dùng markStalledAsRejected() thay claim() vì claim() chỉ hoạt động
@@ -121,6 +135,7 @@ export class CheckpointCleanupService {
       | 'channelId'
       | 'channelType'
       | 'toolExecutedAt'
+      | 'turnContext'
     >,
   ): Promise<void> {
     const { claimed } = await this.checkpoint.markStalledAsRejected({
@@ -162,5 +177,28 @@ export class CheckpointCleanupService {
       },
       { type: EAgentStreamStepType.DONE },
     );
+    await this.cleanCheckpointArtifactsSafely(checkpoint);
+  }
+
+  private async cleanCheckpointArtifactsSafely(
+    checkpoint: Pick<CheckpointResponseDto, 'id' | 'replyMessageId' | 'turnContext'>,
+  ): Promise<void> {
+    if (!this.tmpManager) {
+      return;
+    }
+    const artifactTurnId = resolveCheckpointArtifactTurnId(checkpoint);
+    if (!artifactTurnId) {
+      return;
+    }
+    try {
+      await this.tmpManager.cleanTurnDirIfUnpinned(
+        artifactTurnId,
+        checkpoint.replyMessageId,
+      );
+    } catch (error: unknown) {
+      this.logger.warn(
+        `cleanCheckpointArtifactsSafely() failed for checkpoint ${checkpoint.id}: ${(error as Error).message}`,
+      );
+    }
   }
 }

@@ -18,11 +18,21 @@ import {
   McpToolDto,
 } from '../../../contracts/dtos/mcp.dto';
 import { AGENT_REGISTRY } from '../dynamic/agents.registry';
-import { CACHE, ORCHESTRATION_ERROR } from '../../../constants';
+import {
+  CACHE,
+  ORCHESTRATION_CONSTANTS,
+  ORCHESTRATION_ERROR,
+} from '../../../constants';
 import { CircuitBreakerService } from '../../resilience/circuit-breaker.service';
 import { ProviderConcurrencyLimiterService } from '../../resilience/provider-concurrency-limiter.service';
 import { abortableSleep } from '../../../common/async/abortable-sleep.util';
 import { withTimeout } from './timeout.util';
+import {
+  DEFAULT_MCP_MAX_RETRIES,
+  isNonRetryableMcpError,
+  resolveMcpTimeoutMs,
+  resolveToolMaxRetries,
+} from './utils/mcp-resilience.util';
 import { clientCacheKey, toolsCacheKey } from './route-key.util';
 import { PiiScrubberUtil } from '../../../common/text/pii/pii-scrubber.util';
 import { DynamicToolRegistryService } from '../dynamic/dynamic-tool-registry.service';
@@ -30,29 +40,9 @@ import { DynamicToolExecutorService } from '../dynamic/dynamic-tool-executor.ser
 import { NativeToolRegistryService } from '../native/native-tool-registry.service';
 import { McpCatalogClientService } from './mcp-catalog-client.service';
 
-const MCP_CALL_TIMEOUT_MS = 30_000;
 const MCP_CLIENT_IDLE_TTL_MS = 600_000;
 const MCP_TOOLS_CACHE_TTL_MS = 300_000;
 const MCP_RESOURCE_CONTENT_CACHE_TTL_MS = 300_000;
-const MAX_CONCURRENT_MCP_CALLS_PER_PROVIDER = 5;
-
-function isNonRetryableAuthError(error: unknown): boolean {
-  if (!error || typeof error !== 'object') {
-    const text = String(error);
-    return /HTTP\s*(401|403)\b|"status"\s*:\s*(401|403)\b/i.test(text);
-  }
-  const record = error as { code?: unknown; status?: unknown; message?: unknown };
-  if (
-    record.code === 401 ||
-    record.code === 403 ||
-    record.status === 401 ||
-    record.status === 403
-  ) {
-    return true;
-  }
-  const message = typeof record.message === 'string' ? record.message : '';
-  return /HTTP\s*(401|403)\b|"status"\s*:\s*(401|403)\b/i.test(message);
-}
 
 interface CacheEntry<T> {
   data: T[];
@@ -168,8 +158,8 @@ export class McpToolConnectorService implements IToolProvider {
 
     await withTimeout(
       client.connect(transport),
-      MCP_CALL_TIMEOUT_MS,
-      `MCP connect() timeout sau ${MCP_CALL_TIMEOUT_MS / 1000}s (provider=${provider})`,
+      ORCHESTRATION_CONSTANTS.MCP_CALL_TIMEOUT_MS,
+      `MCP connect() timeout sau ${ORCHESTRATION_CONSTANTS.MCP_CALL_TIMEOUT_MS / 1000}s (provider=${provider})`,
     );
 
     this.logger.log(`Connected MCP client for provider "${provider}" at ${endpoint}`);
@@ -395,6 +385,9 @@ export class McpToolConnectorService implements IToolProvider {
       callContext.conversationId = conversationId;
     }
 
+    const cachedTools = this.getCachedToolsForRetry(provider, ownerId);
+    const maxRetries = resolveToolMaxRetries(cachedTools, dto.name);
+
     return this.callAuthStorage.run(
       callContext,
       () =>
@@ -410,7 +403,7 @@ export class McpToolConnectorService implements IToolProvider {
           const result = raw as CallToolResponseDto;
           return this.scrubToolResult(result, provider);
         },
-        3,
+        maxRetries,
         effectiveSignal,
       ),
     );
@@ -465,22 +458,41 @@ export class McpToolConnectorService implements IToolProvider {
     };
   }
 
+  private getCachedToolsForRetry(
+    provider: string,
+    ownerId?: string,
+  ): readonly McpToolDto[] | undefined {
+    const shared = this.toolsCache.get(toolsCacheKey(provider, false));
+    if (shared) {
+      return shared.data;
+    }
+    if (!ownerId) {
+      return undefined;
+    }
+    const scoped = this.toolsCache.get(toolsCacheKey(provider, true, ownerId));
+    if (scoped) {
+      return scoped.data;
+    }
+    return undefined;
+  }
+
   private async withReconnect<T>(
     provider: string,
     ownerId: string | undefined,
     fn: (client: Client) => Promise<T>,
-    maxRetries = 3,
+    maxRetries = DEFAULT_MCP_MAX_RETRIES,
     signal?: AbortSignal,
   ): Promise<T> {
     const failureDomainKey = `mcp:${provider}`;
     const runInner = () =>
       this.callWithReconnect(provider, ownerId, fn, maxRetries, signal);
 
-    const withLimiter = this.concurrencyLimiter
+    const limiter = this.concurrencyLimiter;
+    const withLimiter = limiter
       ? () =>
-          this.concurrencyLimiter!.run(
+          limiter.run(
             failureDomainKey,
-            MAX_CONCURRENT_MCP_CALLS_PER_PROVIDER,
+            ORCHESTRATION_CONSTANTS.MAX_CONCURRENT_MCP_CALLS_PER_PROVIDER,
             runInner,
             signal,
           )
@@ -504,12 +516,13 @@ export class McpToolConnectorService implements IToolProvider {
       if (signal?.aborted) {
         throw new Error('Aborted');
       }
+      const timeoutMs = resolveMcpTimeoutMs(provider);
       try {
         const client = await this.getClient(provider, ownerId);
         return await withTimeout(
           fn(client),
-          MCP_CALL_TIMEOUT_MS,
-          `MCP callTool() timeout sau ${MCP_CALL_TIMEOUT_MS / 1000}s (provider=${provider})`,
+          timeoutMs,
+          `MCP callTool() timeout sau ${timeoutMs / 1000}s (provider=${provider})`,
         );
       } catch (error: unknown) {
         lastError = error;
@@ -521,9 +534,9 @@ export class McpToolConnectorService implements IToolProvider {
         }
 
         const message = error instanceof Error ? error.message : String(error);
-        if (isNonRetryableAuthError(error)) {
+        if (isNonRetryableMcpError(error)) {
           this.logger.warn(
-            `MCP auth/permission rejected for "${provider}" (${message}) — skipping retries.`,
+            `MCP non-retryable error for "${provider}" (${message}) — skipping retries.`,
           );
           throw error;
         }

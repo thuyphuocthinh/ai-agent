@@ -215,7 +215,10 @@ describe('TurnResolverService — Adaptive Autonomous Multi-Agent (AC-1 & AC-2)'
     const result = await service.resolveAnswer(sampleData, 'reply-msg-4');
 
     expect(mockCheckpointPause.pauseForApproval).toHaveBeenCalledWith(
-      sampleData,
+      expect.objectContaining({
+        ...sampleData,
+        artifactTurnId: 'reply-msg-4',
+      }),
       expect.any(String),
       [],
       expect.any(Array),

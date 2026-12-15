@@ -47,6 +47,7 @@ import {
   classifyToolError,
   formatArgsPreview,
   formatResultPreview,
+  isComputeCapableTurn,
   isComputeSuccessExitZero,
   matchesCompletedApprovedCall,
   parseInsertValues,
@@ -807,33 +808,48 @@ export class ToolCallExecutor {
       : this.toolProvider.callTool(callDto, this.signal);
   }
 
+  private resolveArtifactTurnId(): string {
+    return this.dto.artifactTurnId || this.dto.messageId || 'turn-default';
+  }
+
   private withDefaultTurnId(
     name: string,
     rawName: string,
     args: Record<string, unknown>,
   ): Record<string, unknown> {
-    if (!this.dto.messageId) {
-      return args;
-    }
-    const isPlaceholderTurnId =
-      typeof args.turnId === 'string' && args.turnId.trim().toLowerCase() === 'current';
-    const forceMessageTurnId =
-      isDelegatedAuthTool(this.mcpTools, name) || isPlaceholderTurnId;
-    if (
-      !forceMessageTurnId &&
-      typeof args.turnId === 'string' &&
-      args.turnId.trim()
-    ) {
+    const defaultTurnId = this.dto.artifactTurnId || this.dto.messageId;
+    if (!defaultTurnId) {
       return args;
     }
     const toolDef = this.mcpTools.find(
       (t) => t.name === name || t.name === rawName,
     );
-    const props = toolDef?.inputSchema?.properties as
+    if (!toolDef) {
+      return args;
+    }
+    const props = toolDef.inputSchema.properties as
       | Record<string, unknown>
       | undefined;
-    if (!props || !('turnId' in props)) return args;
-    return { ...args, turnId: this.dto.messageId };
+    if (!props) {
+      return args;
+    }
+    let targetKey: 'turnId' | 'turn_id' | null = null;
+    if ('turnId' in props) {
+      targetKey = 'turnId';
+    } else if ('turn_id' in props) {
+      targetKey = 'turn_id';
+    }
+    if (!targetKey) {
+      return args;
+    }
+    const existing = args[targetKey];
+    const isPlaceholder =
+      typeof existing === 'string' && existing.trim().toLowerCase() === 'current';
+    const forceDefault = isDelegatedAuthTool(this.mcpTools, name) || isPlaceholder;
+    if (!forceDefault && typeof existing === 'string' && existing.trim()) {
+      return args;
+    }
+    return { ...args, [targetKey]: defaultTurnId };
   }
 
   private buildToolContext(rawName: string): ToolContext | undefined {
@@ -1250,12 +1266,14 @@ export class ToolCallExecutor {
     status: EStepExecutionStatus,
   ): Promise<string> {
     if (status === EStepExecutionStatus.SUCCESS) {
-      const turnId = this.dto.messageId || 'turn-default';
+      const turnId = this.resolveArtifactTurnId();
       const offloaded = await tryOffloadPayloadToDisk(
         name,
         text,
         turnId,
         this.tmpManager,
+        undefined,
+        { allowRawTextOffload: isComputeCapableTurn(this.dto) },
       );
       if (offloaded) {
         return sanitizeDelegatedToolOutput(this.mcpTools, name, offloaded);

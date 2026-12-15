@@ -2,7 +2,17 @@ import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
-import { IArtifactTmpManager } from '../../contracts/storage/artifact-tmp.interface';
+import { ORCHESTRATION_CONSTANTS } from '@agent/core/constants';
+import type {
+  HitlPinMarker,
+  IArtifactTmpManager,
+} from '../../contracts/storage/artifact-tmp.interface';
+import {
+  HITL_PIN_FILENAME,
+  parseActiveHitlPin,
+  serializeHitlPinMarker,
+  shouldBlockUnpinnedClean,
+} from './utils/artifact-pin.util';
 
 @Injectable()
 export class ArtifactTmpManagerService
@@ -100,6 +110,49 @@ export class ArtifactTmpManagerService
     return JSON.parse(raw) as T;
   }
 
+  async pinTurnDir(
+    turnId: string,
+    ttlMs: number = ORCHESTRATION_CONSTANTS.CHECKPOINT_EXPIRY_MS,
+    checkpointMessageId?: string,
+  ): Promise<void> {
+    const turnDir = this.getTurnDir(turnId);
+    const serialized = serializeHitlPinMarker(ttlMs, checkpointMessageId);
+    await fs.promises.writeFile(
+      path.join(turnDir, HITL_PIN_FILENAME),
+      serialized,
+      'utf8',
+    );
+  }
+
+  async cleanTurnDirIfUnpinned(
+    turnId: string,
+    expectedCheckpointMessageId?: string,
+  ): Promise<void> {
+    const sanitizedTurnId = this.sanitizeTurnId(turnId);
+    const turnDir = path.resolve(this.baseDir, sanitizedTurnId);
+    if (!fs.existsSync(turnDir)) {
+      return;
+    }
+    const pin = await this.readActivePin(turnDir);
+    if (shouldBlockUnpinnedClean(pin, expectedCheckpointMessageId)) {
+      return;
+    }
+    await this.cleanTurnDir(sanitizedTurnId);
+  }
+
+  async listTurnFiles(turnId: string): Promise<string[]> {
+    const sanitizedTurnId = this.sanitizeTurnId(turnId);
+    const turnDir = path.resolve(this.baseDir, sanitizedTurnId);
+    if (!fs.existsSync(turnDir)) {
+      return [];
+    }
+    const entries = await fs.promises.readdir(turnDir, { withFileTypes: true });
+    return entries
+      .filter((entry) => entry.isFile() && entry.name !== HITL_PIN_FILENAME)
+      .map((entry) => entry.name)
+      .sort();
+  }
+
   async cleanTurnDir(turnId: string): Promise<void> {
     const sanitizedTurnId = this.sanitizeTurnId(turnId);
     const turnDir = path.resolve(this.baseDir, sanitizedTurnId);
@@ -120,6 +173,9 @@ export class ArtifactTmpManagerService
       if (!entry.isDirectory()) continue;
       const fullPath = path.join(this.baseDir, entry.name);
       try {
+        if (await this.readActivePin(fullPath)) {
+          continue;
+        }
         const stats = await fs.promises.stat(fullPath);
         if (now - stats.mtimeMs > ttlMs) {
           await fs.promises.rm(fullPath, { recursive: true, force: true });
@@ -132,6 +188,19 @@ export class ArtifactTmpManagerService
       }
     }
     return cleaned;
+  }
+
+  private async readActivePin(turnDir: string): Promise<HitlPinMarker | null> {
+    const pinPath = path.join(turnDir, HITL_PIN_FILENAME);
+    if (!fs.existsSync(pinPath)) {
+      return null;
+    }
+    try {
+      const raw = await fs.promises.readFile(pinPath, 'utf8');
+      return parseActiveHitlPin(raw);
+    } catch {
+      return null;
+    }
   }
 
   /**

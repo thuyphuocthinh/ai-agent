@@ -16,6 +16,8 @@ import {
   EAgentStreamStepType,
 } from '@agent/core/constants';
 import {
+  ARTIFACT_TMP_MANAGER,
+  type IArtifactTmpManager,
   IMessageSink,
   MESSAGE_SINK,
   IStreamSink,
@@ -51,7 +53,7 @@ type AiOrchestrationJobData =
 // luồng duyệt/thực thi HITL nằm ở ApprovalRequestService/ApprovalExecutionService.
 @Processor(EQueueName.AI_ORCHESTRATION_QUEUE, {
   concurrency: ORCHESTRATION_CONSTANTS.AI_ORCHESTRATION_QUEUE_CONCURRENCY,
-  lockDuration: 60000,
+  lockDuration: ORCHESTRATION_CONSTANTS.AI_ORCHESTRATION_QUEUE_LOCK_DURATION_MS,
   maxStalledCount: 1,
 })
 export class AiOrchestrationProcessor extends BaseProcessor<
@@ -78,6 +80,9 @@ export class AiOrchestrationProcessor extends BaseProcessor<
     private readonly tracer?: ITracerService,
     @Optional()
     private readonly compactionService?: ConversationCompactionService,
+    @Optional()
+    @Inject(ARTIFACT_TMP_MANAGER)
+    private readonly tmpManager?: IArtifactTmpManager,
   ) {
     super();
   }
@@ -279,6 +284,20 @@ export class AiOrchestrationProcessor extends BaseProcessor<
       if (finalStatus === ETurnLogStatus.DONE && channelId) {
         this.compactionService?.scheduleCompaction(channelId);
       }
+      await this.cleanTurnArtifactsSafely(reply.id);
+    }
+  }
+
+  private async cleanTurnArtifactsSafely(turnId: string): Promise<void> {
+    if (!this.tmpManager) {
+      return;
+    }
+    try {
+      await this.tmpManager.cleanTurnDirIfUnpinned(turnId);
+    } catch (error: unknown) {
+      this.logger.warn(
+        `cleanTurnArtifactsSafely() failed for ${turnId}: ${(error as Error).message}`,
+      );
     }
   }
 

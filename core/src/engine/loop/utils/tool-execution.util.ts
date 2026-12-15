@@ -3,6 +3,16 @@ import type {
   ParsedInsertValues,
   ToolErrorClass,
 } from '../../../contracts/engine/tool-execution.types';
+import type { RunReactLoopRequestDto } from '../../../contracts/dtos/react-loop.dto';
+
+export function isComputeCapableTurn(
+  dto: Pick<RunReactLoopRequestDto, 'hasAttachedFiles' | 'provider' | 'providers'>,
+): boolean {
+  if (dto.hasAttachedFiles || dto.provider === 'compute') {
+    return true;
+  }
+  return Boolean(dto.providers && dto.providers.includes('compute'));
+}
 
 export function parseInsertValues(query: string): ParsedInsertValues | null {
   const trimmed = query.trim();

@@ -17,6 +17,9 @@ describe('GoogleSheets Native Tools & Mock Provider', () => {
       getTurnDir: jest.fn().mockReturnValue('/tmp/artifacts/turn-123'),
       saveJsonToFile: jest.fn().mockResolvedValue('/tmp/artifacts/turn-123/payload.json'),
       readJsonFromFile: jest.fn(),
+      pinTurnDir: jest.fn().mockResolvedValue(undefined),
+      cleanTurnDirIfUnpinned: jest.fn().mockResolvedValue(undefined),
+      listTurnFiles: jest.fn().mockResolvedValue([]),
       cleanTurnDir: jest.fn().mockResolvedValue(undefined),
       cleanExpiredDirs: jest.fn().mockResolvedValue(0),
     };

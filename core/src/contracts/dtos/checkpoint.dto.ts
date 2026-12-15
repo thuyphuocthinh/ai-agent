@@ -14,6 +14,7 @@ export interface CheckpointTurnContext {
   runtimeContext?: RuntimeContextOptions;
   model?: string;
   enableCriticReflection?: boolean;
+  artifactTurnId?: string;
 }
 
 export enum OrchestrationCheckpointStatus {

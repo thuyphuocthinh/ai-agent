@@ -18,6 +18,9 @@ describe('TurnArtifactStagingService', () => {
       readJsonFromFile: jest.fn(),
       saveBinaryFile: jest.fn(async (turnId, filename) => `/tmp/artifacts/${turnId}/${filename}`),
       readRawFile: jest.fn(),
+      pinTurnDir: jest.fn().mockResolvedValue(undefined),
+      cleanTurnDirIfUnpinned: jest.fn().mockResolvedValue(undefined),
+      listTurnFiles: jest.fn().mockResolvedValue([]),
       cleanTurnDir: jest.fn(),
       cleanExpiredDirs: jest.fn(),
     };
@@ -106,5 +109,32 @@ describe('TurnArtifactStagingService', () => {
 
     await expect(service.stageFilesForTurn('turn-103', sixRefs)).rejects.toThrow(/50MB/);
     expect(tmpManager.saveBinaryFile).not.toHaveBeenCalled();
+  });
+
+  it('strips signed query parameters when resolving /api/storage/local/ keys and bounds staging concurrency to 2', async () => {
+    let activeFetches = 0;
+    let maxObservedConcurrency = 0;
+
+    storageService.getFile.mockImplementation(async (key: string) => {
+      activeFetches += 1;
+      maxObservedConcurrency = Math.max(maxObservedConcurrency, activeFetches);
+      await new Promise((r) => setTimeout(r, 15));
+      activeFetches -= 1;
+      return {
+        buffer: Buffer.from(`col\n${key}\n`),
+        contentType: 'text/csv',
+      };
+    });
+
+    const signedRefs = Array.from({ length: 6 }, (_, i) => ({
+      url: `http://localhost:3000/api/storage/local/attachments/file-${i}.csv?expires=9999999999999&token=sig${i}`,
+      name: `file-${i}.csv`,
+    }));
+
+    const staged = await service.stageFilesForTurn('turn-bounded-2', signedRefs);
+    expect(staged).toHaveLength(6);
+    expect(maxObservedConcurrency).toBeLessThanOrEqual(2);
+    expect(storageService.getFile).toHaveBeenCalledWith('attachments/file-0.csv');
+    expect(storageService.getFile).toHaveBeenCalledWith('attachments/file-5.csv');
   });
 });

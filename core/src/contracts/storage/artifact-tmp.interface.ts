@@ -61,6 +61,15 @@ export interface IStagedTurnFileInfo {
   schema?: TabularFileSchemaSummary;
 }
 
+export interface HitlPinMarker {
+  expiresAt: number;
+  checkpointMessageId?: string;
+}
+
+export interface OffloadPayloadOptions {
+  allowRawTextOffload?: boolean;
+}
+
 export interface IArtifactTmpManager {
   getBaseDir(): string;
   getTurnDir(turnId: string): string;
@@ -68,6 +77,16 @@ export interface IArtifactTmpManager {
   readJsonFromFile<T = unknown>(turnId: string, filenameOrPath: string): Promise<T>;
   saveBinaryFile?(turnId: string, filename: string, buffer: Buffer): Promise<string>;
   readRawFile?(turnId: string, filenameOrPath: string): Promise<Buffer>;
+  pinTurnDir(
+    turnId: string,
+    ttlMs?: number,
+    checkpointMessageId?: string,
+  ): Promise<void>;
+  cleanTurnDirIfUnpinned(
+    turnId: string,
+    expectedCheckpointMessageId?: string,
+  ): Promise<void>;
+  listTurnFiles(turnId: string): Promise<string[]>;
   cleanTurnDir(turnId: string): Promise<void>;
   cleanExpiredDirs(ttlMs?: number): Promise<number>;
 }

@@ -5,15 +5,53 @@ import {
 } from '../../../constants';
 import {
   IArtifactTmpManager,
+  OffloadPayloadOptions,
   SaveToTmpEnvelopeDto,
 } from '../../../contracts/storage/artifact-tmp.interface';
 
+async function resolveUniqueFilename(
+  turnId: string,
+  baseSlug: string,
+  ext: string,
+  tmpManager: IArtifactTmpManager,
+): Promise<string> {
+  const defaultName = `${baseSlug}.${ext}`;
+  const existing = new Set(await tmpManager.listTurnFiles(turnId));
+  if (!existing.has(defaultName)) {
+    return defaultName;
+  }
+  let index = 2;
+  while (existing.has(`${baseSlug}_${index}.${ext}`)) {
+    index += 1;
+  }
+  return `${baseSlug}_${index}.${ext}`;
+}
+
+function buildOffloadEnvelope(
+  turnId: string,
+  filename: string,
+  savedPath: string,
+  byteSize: number,
+  recordCount: number,
+  sample: unknown[],
+  tmpManager: IArtifactTmpManager,
+): string {
+  const sanitizedTurnId = path.basename(tmpManager.getTurnDir(turnId));
+  const envelope: SaveToTmpEnvelopeDto = {
+    status: 'saved_to_tmp',
+    filename,
+    containerPath: `/tmp/artifacts/${sanitizedTurnId}/${filename}`,
+    path: savedPath,
+    recordCount,
+    byteSize,
+    sample,
+    note: DIRECT_TO_DISK_OFFLOAD_NOTE,
+  };
+  return JSON.stringify(envelope);
+}
+
 /**
  * Xử lý offload dữ liệu lớn trực tiếp ra ổ đĩa tạm an toàn (Direct-to-Disk).
- * Nếu kết quả tool là JSON và vượt ngưỡng `DIRECT_TO_DISK_CHAR_THRESHOLD` (50KB),
- * lưu file raw JSON vào thư mục tạm của turn và trả về JSON Envelope siêu nhẹ (~250 ký tự).
- *
- * @returns JSON chuỗi Envelope nếu offload thành công, hoặc `null` nếu không đủ điều kiện offload.
  */
 export async function tryOffloadPayloadToDisk(
   toolName: string,
@@ -21,39 +59,61 @@ export async function tryOffloadPayloadToDisk(
   turnId: string,
   tmpManager?: IArtifactTmpManager,
   thresholdChars: number = ORCHESTRATION_CONSTANTS.DIRECT_TO_DISK_CHAR_THRESHOLD,
+  options?: OffloadPayloadOptions,
 ): Promise<string | null> {
   if (!tmpManager || rawText.length <= thresholdChars) {
     return null;
   }
 
+  const safeToolSlug = toolName.replace(/[^a-zA-Z0-9_-]/g, '_');
+  const baseSlug = `source_${safeToolSlug}`;
+
   try {
     const parsed = JSON.parse(rawText);
-    const safeToolSlug = toolName.replace(/[^a-zA-Z0-9_-]/g, '_');
-    const filename = `source_${safeToolSlug}.json`;
-
+    const filename = await resolveUniqueFilename(
+      turnId,
+      baseSlug,
+      'json',
+      tmpManager,
+    );
     const savedPath = await tmpManager.saveJsonToFile(turnId, filename, parsed);
-    const turnDir =
-      typeof tmpManager.getTurnDir === 'function'
-        ? tmpManager.getTurnDir(turnId)
-        : turnId;
-    const sanitizedTurnId = path.basename(turnDir);
     const recordCount = Array.isArray(parsed) ? parsed.length : 1;
     const sample = Array.isArray(parsed) ? parsed.slice(0, 2) : [parsed];
 
-    const envelope: SaveToTmpEnvelopeDto = {
-      status: 'saved_to_tmp',
+    return buildOffloadEnvelope(
+      turnId,
       filename,
-      containerPath: `/tmp/artifacts/${sanitizedTurnId}/${filename}`,
-      path: savedPath,
+      savedPath,
+      rawText.length,
       recordCount,
-      byteSize: rawText.length,
       sample,
-      note: DIRECT_TO_DISK_OFFLOAD_NOTE,
-    };
-
-    return JSON.stringify(envelope);
+      tmpManager,
+    );
   } catch {
-    // Không phải JSON hợp lệ (ví dụ: plain text hoặc log), không offload ra file JSON
-    return null;
+    if (!options || !options.allowRawTextOffload || !tmpManager.saveBinaryFile) {
+      return null;
+    }
+    const filename = await resolveUniqueFilename(
+      turnId,
+      baseSlug,
+      'txt',
+      tmpManager,
+    );
+    const savedPath = await tmpManager.saveBinaryFile(
+      turnId,
+      filename,
+      Buffer.from(rawText, 'utf8'),
+    );
+    const previewLines = rawText.split(/\r?\n/).slice(0, 5);
+
+    return buildOffloadEnvelope(
+      turnId,
+      filename,
+      savedPath,
+      rawText.length,
+      previewLines.length,
+      previewLines,
+      tmpManager,
+    );
   }
 }

@@ -22,9 +22,11 @@ import {
   STORAGE_SERVICE,
 } from '../../../contracts/storage/storage.interface';
 import { readUrlSafely } from '../../../infrastructure/tools/openapi/ssrf-safe-http-reader.util';
+import { mapWithConcurrencyLimit } from '../../../common/async/bounded-concurrency.util';
 import { buildTurnAttachmentsPromptBlock } from './utils/turn-attachment-prompt.util';
 
-const LOCAL_STORAGE_URL_PATTERN = /\/api\/storage\/local\/(.+)$/;
+const LOCAL_STORAGE_URL_PATTERN = /\/api\/storage\/local\/([^?#]+)/;
+const MAX_CONCURRENT_STAGING_FILES = 2;
 
 type StagedFileWritePlan = {
   originalName: string;
@@ -58,26 +60,38 @@ export class TurnArtifactStagingService {
     turnId: string,
     files?: readonly ITurnAttachmentRef[],
   ): Promise<IStagedTurnFileInfo[]> {
-    if (!files || files.length === 0 || !this.tmpManager?.saveBinaryFile) {
+    const tmpManager = this.tmpManager;
+    if (!files || files.length === 0 || !tmpManager || !tmpManager.saveBinaryFile) {
       return [];
     }
+    const saveBinaryFile = tmpManager.saveBinaryFile.bind(tmpManager);
 
     const bounded = files.slice(0, ATTACHMENT_CONSTANTS.MAX_FILES_PER_TURN);
-    const fetched = await Promise.all(
-      bounded.map((ref) => this.fetchAndValidateBuffer(ref)),
+    const fetchedPairs = await mapWithConcurrencyLimit(
+      bounded,
+      MAX_CONCURRENT_STAGING_FILES,
+      async (ref) => ({
+        ref,
+        payload: await this.fetchAndValidateBuffer(ref),
+      }),
     );
-    const totalBytes = fetched.reduce((sum, item) => sum + item.buffer.length, 0);
+    const totalBytes = fetchedPairs.reduce(
+      (sum, pair) => sum + pair.payload.buffer.length,
+      0,
+    );
     if (totalBytes > ATTACHMENT_CONSTANTS.MAX_TOTAL_FILE_BYTES_PER_TURN) {
       throw new Error('Tổng dung lượng batch file đính kèm vượt quá giới hạn 50MB/lượt.');
     }
 
     const usedNames = new Set<string>();
-    const plans = bounded.map((ref, idx) =>
-      this.prepareStagePlan(ref, fetched[idx]!, usedNames),
+    const plans = fetchedPairs.map((pair) =>
+      this.prepareStagePlan(pair.ref, pair.payload, usedNames),
     );
 
-    const staged = await Promise.all(
-      plans.map((plan) => this.persistStagedFile(turnId, plan)),
+    const staged = await mapWithConcurrencyLimit(
+      plans,
+      MAX_CONCURRENT_STAGING_FILES,
+      (plan) => this.persistStagedFile(turnId, plan, tmpManager, saveBinaryFile),
     );
     await this.writeTurnBatchManifest(turnId, staged, totalBytes);
     return staged;
@@ -139,9 +153,15 @@ export class TurnArtifactStagingService {
   private async persistStagedFile(
     turnId: string,
     plan: StagedFileWritePlan,
+    tmpManager: IArtifactTmpManager,
+    saveBinaryFile: (
+      turnId: string,
+      filename: string,
+      buffer: Buffer,
+    ) => Promise<string>,
   ): Promise<IStagedTurnFileInfo> {
-    await this.tmpManager!.saveBinaryFile!(turnId, plan.safeFilename, plan.buffer);
-    const sanitizedTurnId = path.basename(this.tmpManager!.getTurnDir(turnId));
+    await saveBinaryFile(turnId, plan.safeFilename, plan.buffer);
+    const sanitizedTurnId = path.basename(tmpManager.getTurnDir(turnId));
 
     const previewLines = isTextPreviewableMime(
       plan.mimeType,

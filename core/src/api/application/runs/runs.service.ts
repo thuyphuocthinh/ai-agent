@@ -1,5 +1,11 @@
 import { randomUUID } from 'crypto';
-import { Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
+import {
+  Inject,
+  Injectable,
+  Logger,
+  NotFoundException,
+  Optional,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
   EChannelType,
@@ -7,9 +13,12 @@ import {
   ESessionType,
 } from '@agent/core/constants';
 import { collectTurnStreamState } from '../../../common/text/turn-stream-collector.util';
-import type {
+import {
+  HEADLESS_RUN_REPOSITORY,
   HeadlessRunRecord,
+  HeadlessRunUpdateInput,
   HeadlessRunWebhookPayload,
+  IHeadlessRunRepository,
   StreamDeliveryOutcome,
   TurnStream,
 } from '../../../contracts';
@@ -43,6 +52,9 @@ export class RunsService {
     @Optional() private readonly telegramApi?: TelegramBotApiClient,
     @Optional() private readonly telegramStreamer?: TelegramTurnStreamer,
     @Optional() private readonly config?: ConfigService,
+    @Optional()
+    @Inject(HEADLESS_RUN_REPOSITORY)
+    private readonly runRepo?: IHeadlessRunRepository,
   ) {}
 
   async enqueue(dto: CreateHeadlessRunDto): Promise<HeadlessRunRecord> {
@@ -54,6 +66,7 @@ export class RunsService {
       new Date().toISOString(),
     );
     retainHeadlessRunRecord(this.runs, record);
+    await this.persistRunCreated(record);
 
     let channelType = EChannelType.HEADLESS_RUN;
     if (dto.notifyTelegramChatId) channelType = EChannelType.TELEGRAM;
@@ -72,14 +85,27 @@ export class RunsService {
     record.sessionId = turn.sessionId;
     record.status = EHeadlessRunStatus.RUNNING;
     record.updatedAt = new Date().toISOString();
+    await this.persistRunUpdate(record.runId, {
+      sessionId: record.sessionId,
+      status: record.status,
+    });
     void this.consumeAndNotify(record, turn);
     return { ...record };
   }
 
-  getRun(runId: string): HeadlessRunRecord {
+  async getRun(runId: string): Promise<HeadlessRunRecord> {
     const found = this.runs.get(runId);
-    if (!found) throw new NotFoundException(`Không tìm thấy run "${runId}"`);
-    return { ...found };
+    if (found) {
+      return { ...found };
+    }
+    if (this.runRepo) {
+      const persisted = await this.runRepo.findById(runId);
+      if (persisted) {
+        retainHeadlessRunRecord(this.runs, persisted);
+        return { ...persisted };
+      }
+    }
+    throw new NotFoundException(`Không tìm thấy run "${runId}"`);
   }
 
   private async consumeAndNotify(
@@ -93,6 +119,12 @@ export class RunsService {
       record.resultText = delivered.text;
       record.errorMessage = delivered.error;
       record.updatedAt = new Date().toISOString();
+      await this.persistRunUpdate(record.runId, {
+        status: record.status,
+        replyMessageId: record.replyMessageId,
+        resultText: record.resultText,
+        errorMessage: record.errorMessage,
+      });
       await this.dispatchWebhookIfConfigured(
         record,
         buildHeadlessWebhookPayload(record, delivered),
@@ -103,6 +135,10 @@ export class RunsService {
       record.errorMessage = message;
       record.updatedAt = new Date().toISOString();
       this.logger.warn(`Headless run=${record.runId} thất bại: ${message}`);
+      await this.persistRunUpdate(record.runId, {
+        status: record.status,
+        errorMessage: record.errorMessage,
+      });
       await this.dispatchWebhookIfConfigured(
         record,
         buildFailedHeadlessWebhookPayload(record, message),
@@ -162,5 +198,32 @@ export class RunsService {
         const msg = err instanceof Error ? err.message : String(err);
         this.logger.warn(`Webhook run=${record.runId} thất bại: ${msg}`);
       });
+  }
+
+  private async persistRunCreated(record: HeadlessRunRecord): Promise<void> {
+    if (!this.runRepo) {
+      return;
+    }
+    try {
+      await this.runRepo.create(record);
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : String(error);
+      this.logger.warn(`Không thể lưu run=${record.runId} xuống DB: ${msg}`);
+    }
+  }
+
+  private async persistRunUpdate(
+    runId: string,
+    patch: HeadlessRunUpdateInput,
+  ): Promise<void> {
+    if (!this.runRepo) {
+      return;
+    }
+    try {
+      await this.runRepo.update(runId, patch);
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : String(error);
+      this.logger.warn(`Không thể cập nhật run=${runId} xuống DB: ${msg}`);
+    }
   }
 }

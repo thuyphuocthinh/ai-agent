@@ -6,6 +6,7 @@ import {
   EMessageContentType,
   EStepExecutionStatus,
   EXECUTE_WRITE_QUERY_TOOL,
+  ORCHESTRATION_CONSTANTS,
   SQL_SERVER_PROVIDER,
 } from '@agent/core/constants';
 import {
@@ -16,16 +17,18 @@ import {
 } from './utils/hitl-message.util';
 import { extractTextFromMcpResult } from '@agent/core/common';
 import { MessageClientService } from '../streaming/message-client.service';
-import { IToolProvider, TOOL_PROVIDER } from '../../contracts';
+import {
+  ARTIFACT_TMP_MANAGER,
+  type IArtifactTmpManager,
+  IToolProvider,
+  TOOL_PROVIDER,
+} from '../../contracts';
 import { CheckpointService } from './checkpoint.service';
 import {
   AmbiguousAgentCandidate,
   PendingToolCall,
 } from '../../contracts';
-import {
-  CheckpointTurnContext,
-  CreateCheckpointRequestDto,
-} from '../../contracts/dtos/checkpoint.dto';
+import { CreateCheckpointRequestDto } from '../../contracts/dtos/checkpoint.dto';
 import {
   AvailableAgentDto,
   DelegationDto,
@@ -53,6 +56,7 @@ import type {
 import { McpAuthClientService } from '../../infrastructure/tools/mcp/mcp-auth-client.service';
 import { capToolResultSize } from '../../common/text/token-budget.util';
 import { formatActionSummary } from '../../common/action-summary';
+import { buildCheckpointTurnContext } from './utils/hitl-artifact.util';
 
 @Injectable()
 export class CheckpointPauseService {
@@ -65,6 +69,9 @@ export class CheckpointPauseService {
     private readonly mcpClient: IToolProvider,
     @Optional()
     private readonly mcpAuthClient?: McpAuthClientService,
+    @Optional()
+    @Inject(ARTIFACT_TMP_MANAGER)
+    private readonly tmpManager?: IArtifactTmpManager,
   ) {}
 
   // Dừng turn khi gặp tool rủi ro: tạo message MỚI "approval_request" (không
@@ -151,22 +158,6 @@ export class CheckpointPauseService {
   // (message service, TCP) và checkpoint.create() (Postgres riêng) không bọc
   // chung transaction được — lỗi ở đây để lại message mồ côi (không checkpoint
   // để resolve) nên sửa NGAY message đó thành lỗi rõ ràng.
-  private extractTurnContext(
-    data: IProcessAiTriggerJobData,
-  ): CheckpointTurnContext | undefined {
-    const turnContext: CheckpointTurnContext = {
-      ...(data.allowedProviders?.length
-        ? { allowedProviders: [...data.allowedProviders] }
-        : {}),
-      ...(data.runtimeContext ? { runtimeContext: data.runtimeContext } : {}),
-      ...(data.model ? { model: data.model } : {}),
-      ...(data.enableCriticReflection !== undefined
-        ? { enableCriticReflection: data.enableCriticReflection }
-        : {}),
-    };
-    return Object.keys(turnContext).length > 0 ? turnContext : undefined;
-  }
-
   private async createCheckpointSafely(
     data: IProcessAiTriggerJobData,
     replyMessageId: string,
@@ -182,7 +173,7 @@ export class CheckpointPauseService {
     failureMessage: string,
   ): Promise<void> {
     const { userId, botUserId, channelId, workspaceId, channelType } = data;
-    const turnContext = this.extractTurnContext(data);
+    const turnContext = buildCheckpointTurnContext(data, fields.pendingTool);
     try {
       await this.checkpoint.create({
         replyMessageId,
@@ -205,6 +196,32 @@ export class CheckpointPauseService {
         content: failureMessage,
       });
       throw error;
+    }
+    if (turnContext && turnContext.artifactTurnId) {
+      await this.pinTurnArtifactsSafely(
+        turnContext.artifactTurnId,
+        replyMessageId,
+      );
+    }
+  }
+
+  private async pinTurnArtifactsSafely(
+    artifactTurnId: string,
+    checkpointMessageId: string,
+  ): Promise<void> {
+    if (!this.tmpManager) {
+      return;
+    }
+    try {
+      await this.tmpManager.pinTurnDir(
+        artifactTurnId,
+        ORCHESTRATION_CONSTANTS.CHECKPOINT_EXPIRY_MS,
+        checkpointMessageId,
+      );
+    } catch (error: unknown) {
+      this.logger.warn(
+        `pinTurnArtifactsSafely() failed for ${artifactTurnId}: ${(error as Error).message}`,
+      );
     }
   }
 

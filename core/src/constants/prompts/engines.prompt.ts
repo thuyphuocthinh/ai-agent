@@ -48,3 +48,9 @@ export const CODEACT_PTC_READONLY_GUIDANCE = [
   '- Dùng `/tmp/artifacts/{turnId}/manifest.json` (nếu có) để nắm ngay tên sheet, tên cột và dòng mẫu trước khi viết script chuẩn hóa.',
   '- Xuất 1 file kết quả chuẩn (`/tmp/artifacts/{turnId}/transformed_matrix.json`) và tách riêng mọi dòng không hợp lệ ra `/tmp/artifacts/{turnId}/error_rows.csv` (bắt buộc kèm cột `source_file` ghi tên file/nguồn gốc). Mọi thao tác ghi vẫn phải thực thi bên ngoài sandbox để đi qua bước duyệt HITL.',
 ].join('\n');
+
+export const HITL_ARTIFACTS_HEADER =
+  '[TỆP WORKSPACE CÒN HIỆU LỰC SAU KHI DUYỆT (dùng đúng turnId này)]:';
+
+export const HITL_ARTIFACTS_INSTRUCTION =
+  'Nếu bước tiếp theo cần đọc hoặc upload file (ví dụ `error_rows.csv` lên Google Drive), bắt buộc truyền đúng `turnId` và tên file ở trên.';

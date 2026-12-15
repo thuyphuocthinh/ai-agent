@@ -15,6 +15,10 @@ import type { WebhookDispatcherService } from '../../../infrastructure/http/webh
 import { CreateHeadlessRunDto } from '../../presentation/dtos/headless-run.dto';
 import type { ChatService } from '../chat.service';
 import type { TelegramTurnStreamer } from '../telegram/telegram-turn-streamer.service';
+import type {
+  HeadlessRunRecord,
+  IHeadlessRunRepository,
+} from '../../../contracts';
 import { RunsService } from './runs.service';
 
 function createTurnStream(
@@ -89,7 +93,7 @@ describe('RunsService', () => {
     await new Promise((r) => setImmediate(r));
     await new Promise((r) => setImmediate(r));
 
-    const updated = service.getRun(queued.runId);
+    const updated = await service.getRun(queued.runId);
     expect(updated.status).toBe('completed');
     expect(updated.resultText).toBe('Tổng hợp báo cáo xong');
     expect(webhookDispatcher.dispatch).toHaveBeenCalledWith(
@@ -125,7 +129,7 @@ describe('RunsService', () => {
     await new Promise((r) => setImmediate(r));
     await new Promise((r) => setImmediate(r));
 
-    const updated = service.getRun(run.runId);
+    const updated = await service.getRun(run.runId);
     expect(updated.status).toBe('awaiting_auth');
     expect(webhookDispatcher.dispatch).toHaveBeenCalledWith(
       'https://hooks.example.com/auth',
@@ -163,7 +167,7 @@ describe('RunsService', () => {
     await new Promise((r) => setImmediate(r));
     await new Promise((r) => setImmediate(r));
 
-    const updated = service.getRun(run.runId);
+    const updated = await service.getRun(run.runId);
     expect(updated.status).toBe('awaiting_elicitation');
     expect(webhookDispatcher.dispatch).toHaveBeenCalledWith(
       'https://hooks.example.com/elicit',
@@ -192,7 +196,7 @@ describe('RunsService', () => {
       expect.any(String),
     );
     expect(telegramStreamer.deliverTurn).toHaveBeenCalled();
-    expect(service.getRun(run.runId).status).toBe('completed');
+    expect((await service.getRun(run.runId)).status).toBe('completed');
   });
 
   it('rejects private callbackUrl literals synchronously with BadRequestException', async () => {
@@ -205,8 +209,8 @@ describe('RunsService', () => {
     expect(chatService.chat).not.toHaveBeenCalled();
   });
 
-  it('throws NotFoundException when runId does not exist', () => {
-    expect(() => service.getRun('missing-id')).toThrow(NotFoundException);
+  it('throws NotFoundException when runId does not exist', async () => {
+    await expect(service.getRun('missing-id')).rejects.toThrow(NotFoundException);
   });
 
   it('forwards files & allowedProviders and surfaces replyMessageId on HITL pause record and webhook', async () => {
@@ -237,7 +241,7 @@ describe('RunsService', () => {
     expect(chatService.chat).toHaveBeenCalledWith(
       expect.objectContaining({ files, allowedProviders }),
     );
-    const updated = service.getRun(run.runId);
+    const updated = await service.getRun(run.runId);
     expect(updated.status).toBe(EHeadlessRunStatus.AWAITING_APPROVAL);
     expect(updated.replyMessageId).toBe('reply-hitl-99');
     expect(webhookDispatcher.dispatch).toHaveBeenCalledWith(
@@ -270,5 +274,69 @@ describe('RunsService', () => {
     const propNames = errors.map((e) => e.property);
     expect(propNames).toContain('files');
     expect(propNames).toContain('allowedProviders');
+  });
+
+  describe('PostgreSQL persistence via IHeadlessRunRepository', () => {
+    it('persists QUEUED -> RUNNING -> COMPLETED and falls back to DB after cache eviction', async () => {
+      const store = new Map<string, HeadlessRunRecord>();
+      const runRepo: jest.Mocked<IHeadlessRunRepository> = {
+        create: jest.fn(async (record) => {
+          store.set(record.runId, { ...record });
+          return record;
+        }),
+        update: jest.fn(async (runId, patch) => {
+          const existing = store.get(runId);
+          if (!existing) return null;
+          const next = { ...existing, ...patch, updatedAt: new Date().toISOString() };
+          store.set(runId, next);
+          return next;
+        }),
+        findById: jest.fn(async (runId) => store.get(runId) ?? null),
+      };
+
+      const persistentService = new RunsService(
+        chatService as unknown as ChatService,
+        webhookDispatcher as unknown as WebhookDispatcherService,
+        telegramApi as unknown as TelegramBotApiClient,
+        telegramStreamer as unknown as TelegramTurnStreamer,
+        undefined,
+        runRepo,
+      );
+      chatService.chat.mockResolvedValueOnce(
+        createTurnStream([{ type: 'text-delta', delta: 'Hoàn tất DB persist' }]),
+      );
+
+      const created = await persistentService.enqueue({
+        prompt: 'Chạy ETL qua DB',
+        userId: 'user-db-1',
+      });
+      await new Promise((r) => setImmediate(r));
+      await new Promise((r) => setImmediate(r));
+
+      expect(runRepo.create).toHaveBeenCalledTimes(1);
+      expect(runRepo.update).toHaveBeenCalledWith(
+        created.runId,
+        expect.objectContaining({ status: EHeadlessRunStatus.RUNNING }),
+      );
+      expect(runRepo.update).toHaveBeenCalledWith(
+        created.runId,
+        expect.objectContaining({
+          status: EHeadlessRunStatus.COMPLETED,
+          resultText: 'Hoàn tất DB persist',
+        }),
+      );
+
+      const coldRestartService = new RunsService(
+        chatService as unknown as ChatService,
+        webhookDispatcher as unknown as WebhookDispatcherService,
+        undefined,
+        undefined,
+        undefined,
+        runRepo,
+      );
+      const reloaded = await coldRestartService.getRun(created.runId);
+      expect(reloaded.status).toBe(EHeadlessRunStatus.COMPLETED);
+      expect(reloaded.resultText).toBe('Hoàn tất DB persist');
+    });
   });
 });

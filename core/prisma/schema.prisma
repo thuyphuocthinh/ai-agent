@@ -354,3 +354,29 @@ model SkillLearningProposal {
   @@index([tenantId, status, createdAt(sort: Desc)], map: "idx_skill_proposal_tenant_status")
   @@map("orchestration_skill_proposals")
 }
+
+// ====================================================
+// 7. HEADLESS RUNS & SCHEDULED ETL JOBS
+// ====================================================
+
+model HeadlessRun {
+  id                   String   @id @default(uuid(7)) @db.Uuid
+  sessionId            String   @default("") @map("session_id") @db.VarChar(100)
+  userId               String   @map("user_id") @db.VarChar(100)
+  status               String   @db.VarChar(40)
+  prompt               String   @db.Text
+  workflowId           String?  @map("workflow_id") @db.VarChar(100)
+  files                String[] @default([])
+  allowedProviders     String[] @default([]) @map("allowed_providers")
+  replyMessageId       String?  @map("reply_message_id") @db.VarChar(100)
+  callbackUrl          String?  @map("callback_url") @db.VarChar(1000)
+  notifyTelegramChatId BigInt?  @map("notify_telegram_chat_id")
+  resultText           String?  @map("result_text") @db.Text
+  errorMessage         String?  @map("error_message") @db.Text
+  createdAt            DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt            DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  @@index([userId, createdAt(sort: Desc)], map: "idx_headless_runs_user_created")
+  @@index([status, updatedAt(sort: Desc)], map: "idx_headless_runs_status_updated")
+  @@map("headless_runs")
+}

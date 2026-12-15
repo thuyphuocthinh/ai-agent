@@ -57,3 +57,19 @@ export interface DailyEtlRunInput {
   allowedProviders: string[];
   files?: string[];
 }
+
+export interface HeadlessRunUpdateInput {
+  sessionId?: string;
+  status?: HeadlessRunStatus;
+  replyMessageId?: string;
+  resultText?: string;
+  errorMessage?: string;
+}
+
+export const HEADLESS_RUN_REPOSITORY = Symbol.for('HEADLESS_RUN_REPOSITORY');
+
+export interface IHeadlessRunRepository {
+  create(record: HeadlessRunRecord): Promise<HeadlessRunRecord>;
+  update(runId: string, patch: HeadlessRunUpdateInput): Promise<HeadlessRunRecord | null>;
+  findById(runId: string): Promise<HeadlessRunRecord | null>;
+}

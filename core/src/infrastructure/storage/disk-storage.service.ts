@@ -3,19 +3,30 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { pipeline } from 'stream/promises';
 import { Readable } from 'stream';
-import { ATTACHMENT_CONSTANTS } from '@agent/core/constants';
+import {
+  ATTACHMENT_CONSTANTS,
+  ORCHESTRATION_CONSTANTS,
+} from '@agent/core/constants';
 import {
   Injectable,
   NotFoundException,
   BadRequestException,
+  ForbiddenException,
   Logger,
 } from '@nestjs/common';
+import { Cron, CronExpression } from '@nestjs/schedule';
 import {
   IStorageService,
   PresignedUrlOptions,
   PresignedUrlResult,
   IStoredBinaryFile,
 } from '../../contracts/storage/storage.interface';
+import {
+  createByteLimitTransform,
+  removeExpiredFilesRecursively,
+  signStorageAccessToken,
+  verifyStorageAccessToken,
+} from './utils/disk-storage-security.util';
 
 /**
  * Tra cứu MIME type từ đuôi mở rộng phổ biến
@@ -37,11 +48,15 @@ const COMMON_MIME_TYPES: Readonly<Record<string, string>> = {
 export class DiskStorageService implements IStorageService {
   private readonly logger = new Logger(DiskStorageService.name);
   private readonly baseDir: string;
+  private readonly signingSecret: string;
 
   constructor() {
     this.baseDir = path.resolve(
       process.env.LOCAL_STORAGE_DIR ?? path.join(process.cwd(), 'data', 'storage'),
     );
+    this.signingSecret =
+      process.env.LOCAL_STORAGE_SIGNING_SECRET ||
+      crypto.randomBytes(32).toString('hex');
     this.ensureDirectoryExists(this.baseDir);
   }
 
@@ -50,10 +65,12 @@ export class DiskStorageService implements IStorageService {
     const folder = options.folder ?? 'attachments';
     const key = `${folder}/${crypto.randomUUID()}.${ext}`;
     const expiresInSeconds = options.expiresInSeconds ?? 900;
+    const expiresAtMs = Date.now() + expiresInSeconds * 1000;
+    const token = signStorageAccessToken(key, expiresAtMs, this.signingSecret);
 
     const port = process.env.PORT ?? '3000';
     const host = process.env.APP_HOST ?? `http://localhost:${port}`;
-    const localUrl = `${host}/api/storage/local/${key}`;
+    const localUrl = `${host}/api/storage/local/${key}?expires=${expiresAtMs}&token=${token}`;
 
     return {
       uploadUrl: localUrl,
@@ -61,6 +78,18 @@ export class DiskStorageService implements IStorageService {
       key,
       expiresInSeconds,
     };
+  }
+
+  verifySignedAccess(key: string, token?: string, expires?: string): void {
+    const result = verifyStorageAccessToken(
+      key,
+      token,
+      expires,
+      this.signingSecret,
+    );
+    if (!result.valid) {
+      throw new ForbiddenException(result.reason);
+    }
   }
 
   async saveStream(
@@ -71,15 +100,18 @@ export class DiskStorageService implements IStorageService {
     const targetPath = this.resolveSafePath(key);
     this.ensureDirectoryExists(path.dirname(targetPath));
 
-    // Chuyển AsyncIterable thành Node.js Readable stream và pipe trực tiếp vào file
     const readable = Readable.from(stream);
+    const byteLimiter = createByteLimitTransform(
+      ATTACHMENT_CONSTANTS.MAX_FILE_BYTES,
+    );
     const writeStream = fs.createWriteStream(targetPath);
 
     try {
-      await pipeline(readable, writeStream);
+      await pipeline(readable, byteLimiter, writeStream);
       this.logger.debug(`Đã lưu file thành công: ${key} -> ${targetPath}`);
       return { status: 'success', key };
     } catch (error) {
+      await fs.promises.rm(targetPath, { force: true }).catch(() => undefined);
       this.logger.error(`Lỗi khi ghi file ${key}: ${(error as Error).message}`);
       throw error;
     }
@@ -121,6 +153,18 @@ export class DiskStorageService implements IStorageService {
   private extractExtension(filename: string): string {
     const ext = path.extname(filename).replace('.', '').toLowerCase();
     return ext || 'png';
+  }
+
+  @Cron(CronExpression.EVERY_HOUR, { name: 'cleanup-expired-disk-storage' })
+  async cleanExpiredFiles(
+    ttlMs: number = ORCHESTRATION_CONSTANTS.DISK_STORAGE_TTL_HOURS * 60 * 60 * 1000,
+  ): Promise<number> {
+    const cutoffMs = Date.now() - ttlMs;
+    const removed = await removeExpiredFilesRecursively(this.baseDir, cutoffMs);
+    if (removed > 0) {
+      this.logger.log(`Đã dọn ${removed} file hết hạn khỏi disk storage.`);
+    }
+    return removed;
   }
 
   private ensureDirectoryExists(dirPath: string): void {

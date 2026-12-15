@@ -1,4 +1,5 @@
 import { randomUUID } from 'crypto';
+import { ORCHESTRATION_CONSTANTS } from '@agent/core/constants';
 import {
   CompressOptions,
   CompressedToolOutput,
@@ -50,6 +51,7 @@ export class ToolOutputCompressor {
     let dataRef: string | undefined;
     if (storeRaw) {
       dataRef = `ref_data_${randomUUID().replace(/-/g, '')}`;
+      this.evictIfOverCapacity();
       this.rawCache.set(dataRef, {
         payload: rawText,
         createdAt: Date.now(),
@@ -216,6 +218,17 @@ export class ToolOutputCompressor {
       originalLength,
       dataRef,
     };
+  }
+
+  private static evictIfOverCapacity(): void {
+    const maxEntries = ORCHESTRATION_CONSTANTS.TOOL_COMPRESSOR_MAX_ENTRIES;
+    while (this.rawCache.size >= maxEntries) {
+      const oldestKey = this.rawCache.keys().next().value;
+      if (!oldestKey) {
+        break;
+      }
+      this.rawCache.delete(oldestKey);
+    }
   }
 
   private static cleanExpiredCache(): void {

@@ -180,4 +180,47 @@ describe('ArtifactTmpManagerService', () => {
       );
     });
   });
+
+  describe('pinTurnDir, cleanTurnDirIfUnpinned and listTurnFiles', () => {
+    it('protects pinned directory during cleanExpiredDirs and lists non-pin files', async () => {
+      const turnId = 'turn-pinned';
+      await service.saveJsonToFile(turnId, 'source.json', { ok: true });
+      await service.pinTurnDir(turnId, 60 * 60 * 1000, 'msg-cp-1');
+
+      const turnDir = service.getTurnDir(turnId);
+      const oldTime = new Date(Date.now() - 2 * 60 * 60 * 1000);
+      fs.utimesSync(turnDir, oldTime, oldTime);
+
+      const cleanedCount = await service.cleanExpiredDirs(60 * 60 * 1000);
+      expect(cleanedCount).toBe(0);
+      expect(fs.existsSync(turnDir)).toBe(true);
+      expect(await service.listTurnFiles(turnId)).toEqual(['source.json']);
+    });
+
+    it('cleans directory only when unpinned or checkpointMessageId matches', async () => {
+      const turnId = 'turn-pin-match';
+      await service.saveJsonToFile(turnId, 'data.json', [1, 2]);
+      await service.pinTurnDir(turnId, 60_000, 'cp-1');
+      const turnDir = service.getTurnDir(turnId);
+
+      await service.cleanTurnDirIfUnpinned(turnId);
+      expect(fs.existsSync(turnDir)).toBe(true);
+
+      await service.cleanTurnDirIfUnpinned(turnId, 'cp-other');
+      expect(fs.existsSync(turnDir)).toBe(true);
+
+      await service.cleanTurnDirIfUnpinned(turnId, 'cp-1');
+      expect(fs.existsSync(turnDir)).toBe(false);
+    });
+
+    it('allows cleanTurnDirIfUnpinned to remove directory after pin expiry', async () => {
+      const turnId = 'turn-pin-expired';
+      await service.saveJsonToFile(turnId, 'old.json', [1]);
+      await service.pinTurnDir(turnId, -100, 'cp-old');
+      const turnDir = service.getTurnDir(turnId);
+
+      await service.cleanTurnDirIfUnpinned(turnId);
+      expect(fs.existsSync(turnDir)).toBe(false);
+    });
+  });
 });

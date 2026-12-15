@@ -129,8 +129,11 @@ export class TurnResolverService {
     const engine = this.engineRegistry.get(targetEngineId);
 
     if (engine) {
+      const turnData: IProcessAiTriggerJobData = data.artifactTurnId
+        ? data
+        : { ...data, artifactTurnId: replyMessageId };
       const answer = await engine.execute({
-        data,
+        data: turnData,
         replyMessageId,
         prompt,
         agents,

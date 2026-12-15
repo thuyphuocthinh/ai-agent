@@ -23,6 +23,9 @@ describe('DockerPythonSandboxRunner', () => {
       }),
       saveJsonToFile: jest.fn(),
       readJsonFromFile: jest.fn(),
+      pinTurnDir: jest.fn().mockResolvedValue(undefined),
+      cleanTurnDirIfUnpinned: jest.fn().mockResolvedValue(undefined),
+      listTurnFiles: jest.fn().mockResolvedValue([]),
       cleanTurnDir: jest.fn(),
       cleanExpiredDirs: jest.fn(),
     };
