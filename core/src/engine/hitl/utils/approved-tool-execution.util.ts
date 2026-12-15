@@ -4,6 +4,7 @@ import {
   TOOL_TRACE_PREVIEW_MAX_CHARS,
   formatToolName,
 } from '../../../common/tool-trace.util';
+import { CallToolRequestDto } from '../../../contracts/dtos/mcp.dto';
 import {
   CheckpointResponseDto,
   PendingToolCall,
@@ -55,17 +56,24 @@ export async function executeApprovedTool(
   checkpoint: Pick<
     CheckpointResponseDto,
     'id' | 'userId' | 'workspaceId' | 'replyMessageId'
-  >,
+  > &
+    Partial<Pick<CheckpointResponseDto, 'conversationId' | 'channelId'>>,
   pendingTool: PendingToolCall,
 ): Promise<ApprovedToolExecution> {
-  const toolResult = await deps.toolProvider.callTool({
+  const conversationId = checkpoint.conversationId ?? checkpoint.channelId;
+  const callDto: CallToolRequestDto = {
     provider: pendingTool.provider,
     name: pendingTool.name,
     args: pendingTool.args,
     ownerId: checkpoint.userId,
     workspaceId: checkpoint.workspaceId,
     messageId: checkpoint.replyMessageId,
-  });
+  };
+  if (conversationId) {
+    callDto.conversationId = conversationId;
+  }
+
+  const toolResult = await deps.toolProvider.callTool(callDto);
 
   const resultText = extractTextFromMcpResult(toolResult);
   await deps.markToolExecuted?.({ id: checkpoint.id });

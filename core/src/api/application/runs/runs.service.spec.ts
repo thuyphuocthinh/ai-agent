@@ -1,9 +1,18 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { plainToInstance } from 'class-transformer';
+import { validate } from 'class-validator';
 import type { UIMessageChunk } from 'ai';
-import { ECheckpointKind, EVercelStreamChunkType } from '@agent/core/constants';
+import {
+  ATTACHMENT_CONSTANTS,
+  ECheckpointKind,
+  EHeadlessRunStatus,
+  EHeadlessWebhookEvent,
+  EVercelStreamChunkType,
+} from '@agent/core/constants';
 import type { TurnStream } from '../../../contracts';
 import type { TelegramBotApiClient } from '../../../infrastructure/channels/telegram/telegram-bot-api.client';
 import type { WebhookDispatcherService } from '../../../infrastructure/http/webhook-dispatcher.service';
+import { CreateHeadlessRunDto } from '../../presentation/dtos/headless-run.dto';
 import type { ChatService } from '../chat.service';
 import type { TelegramTurnStreamer } from '../telegram/telegram-turn-streamer.service';
 import { RunsService } from './runs.service';
@@ -198,5 +207,68 @@ describe('RunsService', () => {
 
   it('throws NotFoundException when runId does not exist', () => {
     expect(() => service.getRun('missing-id')).toThrow(NotFoundException);
+  });
+
+  it('forwards files & allowedProviders and surfaces replyMessageId on HITL pause record and webhook', async () => {
+    const files = ['https://files.example.com/a.csv', 'https://files.example.com/b.xlsx'];
+    const allowedProviders = ['compute', 'google_sheets'];
+    chatService.chat.mockResolvedValueOnce(
+      createTurnStream([
+        {
+          type: EVercelStreamChunkType.DATA_APPROVAL,
+          data: {
+            messageId: 'reply-hitl-99',
+            kind: ECheckpointKind.APPROVAL,
+          },
+        },
+      ]),
+    );
+
+    const run = await service.enqueue({
+      prompt: 'Chạy ETL nhiều file',
+      files,
+      allowedProviders,
+      callbackUrl: 'https://hooks.example.com/etl',
+    });
+
+    await new Promise((r) => setImmediate(r));
+    await new Promise((r) => setImmediate(r));
+
+    expect(chatService.chat).toHaveBeenCalledWith(
+      expect.objectContaining({ files, allowedProviders }),
+    );
+    const updated = service.getRun(run.runId);
+    expect(updated.status).toBe(EHeadlessRunStatus.AWAITING_APPROVAL);
+    expect(updated.replyMessageId).toBe('reply-hitl-99');
+    expect(webhookDispatcher.dispatch).toHaveBeenCalledWith(
+      'https://hooks.example.com/etl',
+      expect.objectContaining({
+        event: EHeadlessWebhookEvent.RUN_APPROVAL_REQUIRED,
+        replyMessageId: 'reply-hitl-99',
+      }),
+    );
+  });
+
+  it('validates CreateHeadlessRunDto files cap (10 HTTP/HTTPS) and non-empty allowedProviders', async () => {
+    const validUrls = Array.from(
+      { length: ATTACHMENT_CONSTANTS.MAX_FILES_PER_TURN },
+      (_, idx) => `https://cdn.example.com/file-${idx}.csv`,
+    );
+    const okDto = plainToInstance(CreateHeadlessRunDto, {
+      prompt: 'ETL batch',
+      files: validUrls,
+      allowedProviders: ['compute'],
+    });
+    await expect(validate(okDto)).resolves.toHaveLength(0);
+
+    const badDto = plainToInstance(CreateHeadlessRunDto, {
+      prompt: 'ETL batch',
+      files: [...validUrls, 'ftp://bad.example.com/extra.csv'],
+      allowedProviders: [],
+    });
+    const errors = await validate(badDto);
+    const propNames = errors.map((e) => e.property);
+    expect(propNames).toContain('files');
+    expect(propNames).toContain('allowedProviders');
   });
 });

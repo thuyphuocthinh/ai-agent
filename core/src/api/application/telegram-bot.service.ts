@@ -1,8 +1,10 @@
 import {
+  Inject,
   Injectable,
   Logger,
   OnModuleDestroy,
   OnModuleInit,
+  Optional,
 } from '@nestjs/common';
 import { abortableSleep } from '../../common/async/abortable-sleep.util';
 import { parsePositiveIntEnv } from '../../common/env.util';
@@ -12,18 +14,27 @@ import {
   resolveTelegramPrompt,
   TELEGRAM_CALLBACK_RESOLVERS,
 } from '../../common/text/telegram-message.util';
-import { EApprovalAction } from '@agent/core/constants';
-import type {
-  TelegramCallbackQuery,
-  TelegramCommandHandler,
-  TelegramMessage,
-  TelegramPendingApproval,
-  TelegramUpdate,
+import {
+  EApprovalAction,
+  SKILL_LEARNING_CONSTANTS,
+} from '@agent/core/constants';
+import {
+  type ISkillProposalReviewer,
+  SKILL_PROPOSAL_REVIEWER,
+  type TelegramCallbackQuery,
+  type TelegramCommandHandler,
+  type TelegramMessage,
+  type TelegramPendingApproval,
+  type TelegramUpdate,
 } from '../../contracts';
 import { TelegramBotApiClient } from '../../infrastructure/channels/telegram/telegram-bot-api.client';
 import { ChatService } from './chat.service';
 import { TelegramAttachmentService } from './telegram/telegram-attachment.service';
 import { TelegramTurnStreamer } from './telegram/telegram-turn-streamer.service';
+import {
+  buildSkillProposalFeedback,
+  parseSkillProposalDecision,
+} from './utils/telegram-skill-proposal.util';
 
 const POLL_TIMEOUT_SEC = 25;
 const POLL_ERROR_BACKOFF_MS = 2000;
@@ -44,6 +55,9 @@ export class TelegramBotService implements OnModuleInit, OnModuleDestroy {
     private readonly telegramApi: TelegramBotApiClient,
     private readonly attachments: TelegramAttachmentService,
     private readonly streamer: TelegramTurnStreamer,
+    @Optional()
+    @Inject(SKILL_PROPOSAL_REVIEWER)
+    private readonly proposalReviewer?: ISkillProposalReviewer,
   ) {
     const sendHelp: TelegramCommandHandler = async (botToken, chatId) => {
       await this.telegramApi.sendMessage(
@@ -283,6 +297,11 @@ export class TelegramBotService implements OnModuleInit, OnModuleDestroy {
     }
 
     const [kind, token, arg = ''] = (query.data ?? '').split(':');
+    if (kind === SKILL_LEARNING_CONSTANTS.TELEGRAM_CALLBACK_PREFIX) {
+      await this.handleSkillProposalCallback(botToken, query.id, chatId, msgId, token, arg);
+      return;
+    }
+
     const pending = token
       ? this.streamer.peekPendingApproval(token)
       : undefined;
@@ -316,6 +335,51 @@ export class TelegramBotService implements OnModuleInit, OnModuleDestroy {
         editedArgs: resolved.editedArgs,
       }),
     );
+  }
+
+  private async handleSkillProposalCallback(
+    botToken: string,
+    queryId: string,
+    chatId: number,
+    msgId: number,
+    proposalId: string,
+    arg: string,
+  ): Promise<void> {
+    const decision = parseSkillProposalDecision(arg);
+    if (!decision || !proposalId) {
+      await this.telegramApi.answerCallbackQuery(
+        botToken,
+        queryId,
+        'Lựa chọn đề xuất không hợp lệ.',
+      );
+      return;
+    }
+    if (!this.proposalReviewer) {
+      await this.telegramApi.answerCallbackQuery(
+        botToken,
+        queryId,
+        'Tính năng duyệt Skill chưa được kích hoạt.',
+      );
+      return;
+    }
+
+    try {
+      const outcome = await this.proposalReviewer.reviewProposal(proposalId, decision);
+      const feedback = buildSkillProposalFeedback(outcome);
+      if (!feedback) return;
+      await this.telegramApi.answerCallbackQuery(botToken, queryId, feedback.answerText);
+      if (feedback.editedText) {
+        await this.telegramApi.editMessageText(botToken, chatId, msgId, feedback.editedText, []);
+      }
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : String(error);
+      this.logger.warn(`handleSkillProposalCallback(${proposalId}) lỗi: ${msg}`);
+      await this.telegramApi.answerCallbackQuery(
+        botToken,
+        queryId,
+        '❌ Có lỗi xảy ra khi xử lý đề xuất.',
+      );
+    }
   }
 
   private async executeTurnAndDeliver(

@@ -11,6 +11,7 @@ import { LlmStrategy } from '../../../contracts/engine/llm-strategy.interface';
 import { CircuitBreakerService } from '../../../infrastructure/resilience/circuit-breaker.service';
 import { extractRequiredCount } from './quantity-check.util';
 import { isLikelyCreateToolCall } from '../../../memory/create-tool-heuristic.util';
+import { isDelegatedAuthTool } from '../utils/untrusted-tool-output.util';
 import {
   EWriteQueryTargetKind,
   extractWriteQueryPreviewTarget,
@@ -217,7 +218,7 @@ export class ToolRiskGate {
   }> {
     if (!this.idempotencyManager) return { success: true };
 
-    if (this.isReadOnlyTool(name)) {
+    if (this.isReadOnlyTool(name) || isDelegatedAuthTool(this.mcpTools, name)) {
       return { success: true };
     }
 

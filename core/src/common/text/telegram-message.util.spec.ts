@@ -1,8 +1,13 @@
-import { EApprovalAction, ECheckpointKind } from '@agent/core/constants';
+import {
+  EApprovalAction,
+  ECheckpointKind,
+  ESkillProposalStatus,
+} from '@agent/core/constants';
 import {
   advanceTelegramElicitationStep,
   buildTelegramApprovalPromptView,
   buildTelegramElicitationStepPrompt,
+  buildTelegramSkillProposalView,
   isSingleInlineEnumElicitation,
   parseTelegramAllowedChatIds,
   parseTelegramElicitationInput,
@@ -149,5 +154,34 @@ describe('telegram-message.util', () => {
     const stepResult = advanceTelegramElicitationStep(seqSpec, 0, {}, '10');
     expect(stepResult.status).toBe('next');
     expect(stepResult.collectedArgs).toEqual({ count: 10 });
+  });
+
+  it('builds skill proposal keyboard within Telegram 64-byte UTF-8 callback limit', () => {
+    const view = buildTelegramSkillProposalView({
+      id: '0195a7a0-1b2c-7000-8000-abcdef123456',
+      tenantId: 'default',
+      skillSlug: 'template-preserving-etl',
+      provider: 'google_sheets',
+      toolName: 'batch_update_values',
+      fingerprint: 'fp-1',
+      proposedRule: 'Khi gọi `google_sheets.batch_update_values`, ưu tiên sửa: sheetName="Tong_Hop".',
+      sampleSummary: 'sheetName',
+      evidenceCount: 3,
+      status: ESkillProposalStatus.PENDING,
+      notifiedAt: null,
+      reviewedAt: null,
+      createdAt: new Date('2026-12-13T00:00:00Z'),
+      updatedAt: new Date('2026-12-13T00:00:00Z'),
+    });
+
+    expect(view.text).toContain('template-preserving-etl');
+    expect(view.text).toContain('3 lần');
+    const buttons = view.keyboard.flat();
+    expect(buttons).toHaveLength(2);
+    for (const btn of buttons) {
+      expect(Buffer.byteLength(btn.callback_data, 'utf8')).toBeLessThanOrEqual(64);
+    }
+    expect(buttons[0].callback_data).toBe('skp:0195a7a0-1b2c-7000-8000-abcdef123456:approve');
+    expect(buttons[1].callback_data).toBe('skp:0195a7a0-1b2c-7000-8000-abcdef123456:reject');
   });
 });

@@ -1,18 +1,11 @@
-export type HeadlessRunStatus =
-  | 'queued'
-  | 'running'
-  | 'awaiting_approval'
-  | 'awaiting_auth'
-  | 'awaiting_elicitation'
-  | 'completed'
-  | 'failed';
+import {
+  EHeadlessRunStatus,
+  EHeadlessWebhookEvent,
+} from '@agent/core/constants';
 
-export type HeadlessWebhookEventType =
-  | 'run.completed'
-  | 'run.failed'
-  | 'run.approval_required'
-  | 'run.auth_required'
-  | 'run.elicitation_required';
+export type HeadlessRunStatus = `${EHeadlessRunStatus}`;
+
+export type HeadlessWebhookEventType = `${EHeadlessWebhookEvent}`;
 
 export interface HeadlessRunRecord {
   runId: string;
@@ -21,6 +14,9 @@ export interface HeadlessRunRecord {
   status: HeadlessRunStatus;
   prompt: string;
   workflowId?: string;
+  files?: string[];
+  allowedProviders?: string[];
+  replyMessageId?: string;
   callbackUrl?: string;
   notifyTelegramChatId?: number;
   resultText?: string;
@@ -34,6 +30,7 @@ export interface HeadlessRunWebhookPayload {
   runId: string;
   sessionId: string;
   status: HeadlessRunStatus;
+  replyMessageId?: string;
   text?: string;
   error?: string;
   timestamp: string;
@@ -42,6 +39,21 @@ export interface HeadlessRunWebhookPayload {
 export interface StreamDeliveryOutcome {
   status: HeadlessRunStatus;
   webhookEvent: HeadlessWebhookEventType;
+  replyMessageId?: string;
   text?: string;
   error?: string;
+}
+
+export interface HeadlessRunOutcomeInput {
+  hasApproval: boolean;
+  approvalKind?: string;
+  replyMessageId?: string;
+  finalText?: string;
+  errorText?: string;
+}
+
+export interface DailyEtlRunInput {
+  prompt: string;
+  allowedProviders: string[];
+  files?: string[];
 }

@@ -20,6 +20,11 @@ export interface ToolContext {
   signal?: AbortSignal;
 }
 
+export type McpCallAuthContext = Pick<
+  ToolContext,
+  'authHeader' | 'allowedProviders' | 'conversationId'
+>;
+
 /**
  * Cổng giao tiếp thực thi và truy xuất công cụ (Tool Port).
  * Trừu tượng hóa nguồn công cụ: MCP JSON-RPC, OpenAPI Dynamic Swagger,

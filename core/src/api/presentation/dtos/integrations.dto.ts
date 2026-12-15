@@ -40,8 +40,12 @@ export class IntegrationStatusItemDto {
   @ApiProperty({ description: 'Tên hiển thị', example: 'GitHub' })
   name: string;
 
-  @ApiProperty({ description: 'Phân loại tích hợp', example: 'oauth2', enum: ['oauth2', 'form', 'native'] })
-  type: 'oauth2' | 'form' | 'native';
+  @ApiProperty({
+    description: 'Phân loại tích hợp',
+    example: 'oauth2',
+    enum: ['oauth2', 'form', 'native', 'delegated'],
+  })
+  type: 'oauth2' | 'form' | 'native' | 'delegated';
 
   @ApiProperty({ description: 'Mô tả tính năng', example: 'Quản lý repos, issues và pull requests' })
   description: string;

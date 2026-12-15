@@ -1,5 +1,9 @@
 import { randomBytes } from 'crypto';
-import { EApprovalAction, ECheckpointKind } from '@agent/core/constants';
+import {
+  EApprovalAction,
+  ECheckpointKind,
+  SKILL_LEARNING_CONSTANTS,
+} from '@agent/core/constants';
 import type {
   ElicitationFieldSpec,
   ElicitationFieldType,
@@ -12,9 +16,11 @@ import type {
   TelegramElicitationStepOutcome,
   TelegramInlineKeyboardButton,
   TelegramPendingApproval,
+  TelegramSkillProposalView,
   TelegramStagedAttachments,
   TelegramStreamApprovalPayload,
 } from '../../contracts/channels/telegram.interface';
+import type { SkillLearningProposalRecord } from '../../contracts/skill/skill-learning.interface';
 
 const MAX_INLINE_ENUM_BUTTONS = 5;
 const BOOLEAN_TRUE_INPUTS = new Set(['true', '1', 'yes', 'có']);
@@ -367,3 +373,24 @@ export const TELEGRAM_CALLBACK_RESOLVERS: Readonly<
     };
   },
 };
+
+/** Builds a Telegram approval prompt card and compact (< 64B) callback buttons for a skill learning proposal. */
+export function buildTelegramSkillProposalView(
+  proposal: SkillLearningProposalRecord,
+): TelegramSkillProposalView {
+  const prefix = SKILL_LEARNING_CONSTANTS.TELEGRAM_CALLBACK_PREFIX;
+  return {
+    text: [
+      `💡 Đề xuất cập nhật Skill: ${proposal.skillSlug}`,
+      `• Công cụ: ${proposal.provider}.${proposal.toolName}`,
+      `• Số lần bạn đã sửa lặp: ${proposal.evidenceCount} lần`,
+      `• Quy tắc dự kiến thêm:\n${proposal.proposedRule}`,
+    ].join('\n'),
+    keyboard: [
+      [
+        { text: '✅ Duyệt cập nhật Skill', callback_data: `${prefix}:${proposal.id}:approve` },
+        { text: '❌ Bỏ qua', callback_data: `${prefix}:${proposal.id}:reject` },
+      ],
+    ],
+  };
+}

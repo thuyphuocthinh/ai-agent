@@ -29,6 +29,8 @@ export class CallToolRequestDto {
   workspaceId?: string;
   tenantId?: string;
   messageId?: string;
+  // Định danh cuộc hội thoại — gửi qua header X-Conversation-Id cho tool giữ phiên
+  conversationId?: string;
 }
 
 export class CallToolResponseDto {

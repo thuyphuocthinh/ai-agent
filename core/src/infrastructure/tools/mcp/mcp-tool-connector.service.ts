@@ -7,6 +7,7 @@ import { McpError, ErrorCode } from '@modelcontextprotocol/sdk/types.js';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import {
   IToolProvider,
+  McpCallAuthContext,
   ToolContext,
 } from '../../../contracts/tools/tool-provider.interface';
 import {
@@ -68,7 +69,7 @@ export class McpToolConnectorService implements IToolProvider {
   private readonly logger = new Logger(McpToolConnectorService.name);
   private readonly clients = new Map<string, ClientCacheEntry>();
   private readonly callAuthStorage = new AsyncLocalStorage<
-    { authHeader?: string; allowedProviders?: readonly string[] } | undefined
+    McpCallAuthContext | undefined
   >();
   private readonly toolsCache = new Map<string, CacheEntry<McpToolDto>>();
   private readonly resourcesCache = new Map<string, CacheEntry<McpResourceDto>>();
@@ -140,7 +141,11 @@ export class McpToolConnectorService implements IToolProvider {
         requestInit: { headers },
         fetch: async (input, init) => {
           const callCtx = this.callAuthStorage.getStore();
-          if (!callCtx?.authHeader && !callCtx?.allowedProviders?.length) {
+          if (
+            !callCtx?.authHeader &&
+            !callCtx?.allowedProviders?.length &&
+            !callCtx?.conversationId
+          ) {
             return fetch(input, init);
           }
           const mergedHeaders = new Headers(init?.headers);
@@ -152,6 +157,9 @@ export class McpToolConnectorService implements IToolProvider {
               'X-Allowed-Providers',
               callCtx.allowedProviders.join(','),
             );
+          }
+          if (callCtx.conversationId) {
+            mergedHeaders.set('X-Conversation-Id', callCtx.conversationId);
           }
           return fetch(input, { ...init, headers: mergedHeaders });
         },
@@ -378,11 +386,17 @@ export class McpToolConnectorService implements IToolProvider {
       );
     }
 
+    const callContext: McpCallAuthContext = {
+      authHeader: context?.authHeader,
+      allowedProviders: context?.allowedProviders,
+    };
+    const conversationId = context?.conversationId ?? dto.conversationId;
+    if (conversationId) {
+      callContext.conversationId = conversationId;
+    }
+
     return this.callAuthStorage.run(
-      {
-        authHeader: context?.authHeader,
-        allowedProviders: context?.allowedProviders,
-      },
+      callContext,
       () =>
       this.withReconnect(
         provider,

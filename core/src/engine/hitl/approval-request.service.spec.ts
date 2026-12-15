@@ -1,11 +1,21 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { EJobName, EQueueName, QueueService } from '@agent/core/infrastructure/queue';
-import { EApprovalAction, ECheckpointKind } from '@agent/core/constants';
+import {
+  EApprovalAction,
+  ECheckpointKind,
+  EHitlCorrectionAction,
+  NATIVE_TOOL_PROVIDER,
+  USER_INPUT_ELICITATION_TOOL_NAME,
+} from '@agent/core/constants';
 import { ApprovalRequestService } from './approval-request.service';
 import { MessageClientService } from '../streaming/message-client.service';
 import { AgentStreamService } from '../streaming/agent-stream.service';
 import { CheckpointService } from './checkpoint.service';
-import { OrchestrationCheckpointStatus } from '../../contracts';
+import {
+  HITL_EDIT_RECORDER,
+  type IHitlEditRecorder,
+  OrchestrationCheckpointStatus,
+} from '../../contracts';
 import { ETurnLogStatus, TURN_EVENT_LOG } from '../../contracts';
 import { TurnEventRecorderService } from '../orchestrator/turn/turn-event-recorder.service';
 
@@ -22,6 +32,9 @@ describe('ApprovalRequestService', () => {
   const mockQueueService = { addJob: jest.fn() };
   const mockEventLog = { start: jest.fn(), finish: jest.fn() };
   const mockTurnRecorder = { idle: jest.fn() };
+  const mockHitlEditRecorder: jest.Mocked<IHitlEditRecorder> = {
+    recordHitlCorrection: jest.fn(),
+  };
 
   beforeEach(async () => {
     mockMessageClient.updateMessage.mockResolvedValue(undefined);
@@ -32,6 +45,7 @@ describe('ApprovalRequestService', () => {
     mockEventLog.start.mockResolvedValue(undefined);
     mockEventLog.finish.mockResolvedValue(undefined);
     mockTurnRecorder.idle.mockResolvedValue(undefined);
+    mockHitlEditRecorder.recordHitlCorrection.mockResolvedValue(undefined);
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -42,6 +56,7 @@ describe('ApprovalRequestService', () => {
         { provide: QueueService, useValue: mockQueueService },
         { provide: TURN_EVENT_LOG, useValue: mockEventLog },
         { provide: TurnEventRecorderService, useValue: mockTurnRecorder },
+        { provide: HITL_EDIT_RECORDER, useValue: mockHitlEditRecorder },
       ],
     }).compile();
 
@@ -648,6 +663,81 @@ describe('ApprovalRequestService', () => {
           userId: 'user-1',
           messageId: 'approval-msg-1',
           action: EApprovalAction.APPROVE,
+        }),
+      ).resolves.toBeUndefined();
+
+      expect(mockQueueService.addJob).toHaveBeenCalledTimes(1);
+    });
+
+    it('TC-01 (AC-12): captures original vs edited args on EDIT_AND_APPROVE and ELICIT (llm_prompt)', async () => {
+      mockCheckpoint.findPendingByReplyMessageId.mockResolvedValueOnce(checkpoint);
+
+      await service.resolveApproval({
+        userId: 'user-1',
+        messageId: 'approval-msg-1',
+        action: EApprovalAction.EDIT_AND_APPROVE,
+        editedArgs: { query: "UPDATE Orders SET Status='Cancelled' WHERE OrderId=1" },
+      });
+
+      expect(mockHitlEditRecorder.recordHitlCorrection).toHaveBeenCalledWith({
+        tenantId: 'workspace-1',
+        userId: 'user-1',
+        checkpointId: 'checkpoint-1',
+        provider: 'sql_server',
+        toolName: 'execute_write_query',
+        actionType: EHitlCorrectionAction.EDIT_AND_APPROVE,
+        originalArgs: { query: "UPDATE Orders SET Status='Completed' WHERE OrderId=1" },
+        editedArgs: { query: "UPDATE Orders SET Status='Cancelled' WHERE OrderId=1" },
+      });
+
+      mockCheckpoint.findPendingByReplyMessageId.mockResolvedValueOnce({
+        ...checkpoint,
+        kind: ECheckpointKind.ELICITATION,
+        pendingTool: null,
+        elicitationSpec: {
+          message: 'Nhập ID',
+          source: 'llm_prompt' as const,
+          fields: [{ name: 'spreadsheetId', label: 'ID', type: 'string' as const, required: true }],
+        },
+      });
+
+      await service.resolveApproval({
+        userId: 'user-1',
+        messageId: 'approval-msg-1',
+        action: EApprovalAction.ELICIT,
+        editedArgs: { spreadsheetId: 'sheet-77' },
+      });
+
+      expect(mockHitlEditRecorder.recordHitlCorrection).toHaveBeenLastCalledWith({
+        tenantId: 'workspace-1',
+        userId: 'user-1',
+        checkpointId: 'checkpoint-1',
+        provider: NATIVE_TOOL_PROVIDER,
+        toolName: USER_INPUT_ELICITATION_TOOL_NAME,
+        actionType: EHitlCorrectionAction.ELICIT,
+        originalArgs: {},
+        editedArgs: { spreadsheetId: 'sheet-77' },
+      });
+    });
+
+    it('TC-03 (AC-12 negative): skips recorder on REJECT and stays non-fatal if recorder throws', async () => {
+      mockCheckpoint.findPendingByReplyMessageId.mockResolvedValueOnce(checkpoint);
+      await service.resolveApproval({
+        userId: 'user-1',
+        messageId: 'approval-msg-1',
+        action: EApprovalAction.REJECT,
+      });
+      expect(mockHitlEditRecorder.recordHitlCorrection).not.toHaveBeenCalled();
+
+      mockCheckpoint.findPendingByReplyMessageId.mockResolvedValueOnce(checkpoint);
+      mockHitlEditRecorder.recordHitlCorrection.mockRejectedValueOnce(new Error('telemetry down'));
+
+      await expect(
+        service.resolveApproval({
+          userId: 'user-1',
+          messageId: 'approval-msg-1',
+          action: EApprovalAction.EDIT_AND_APPROVE,
+          editedArgs: { query: 'UPDATE Orders SET Status="Safe" WHERE OrderId=1' },
         }),
       ).resolves.toBeUndefined();
 

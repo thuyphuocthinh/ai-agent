@@ -102,3 +102,57 @@ export const STREAM_KEYS = {
   SYNTHESIZE: 'synthesize',
 } as const;
 
+export enum EHeadlessRunStatus {
+  QUEUED = 'queued',
+  RUNNING = 'running',
+  AWAITING_APPROVAL = 'awaiting_approval',
+  AWAITING_AUTH = 'awaiting_auth',
+  AWAITING_ELICITATION = 'awaiting_elicitation',
+  COMPLETED = 'completed',
+  FAILED = 'failed',
+}
+
+export enum EHeadlessWebhookEvent {
+  RUN_COMPLETED = 'run.completed',
+  RUN_FAILED = 'run.failed',
+  RUN_APPROVAL_REQUIRED = 'run.approval_required',
+  RUN_AUTH_REQUIRED = 'run.auth_required',
+  RUN_ELICITATION_REQUIRED = 'run.elicitation_required',
+}
+
+export enum EChannelType {
+  WEB = 'web',
+  API = 'api',
+  TELEGRAM = 'telegram',
+  SLACK = 'slack',
+  HEADLESS_RUN = 'headless_run',
+}
+
+export enum ESessionType {
+  DIRECT = 'direct',
+  GROUP = 'group',
+}
+
+export enum EHitlCorrectionAction {
+  EDIT_AND_APPROVE = 'EDIT_AND_APPROVE',
+  ELICIT = 'ELICIT',
+}
+
+export enum ESkillProposalStatus {
+  PENDING = 'PENDING',
+  APPROVED = 'APPROVED',
+  REJECTED = 'REJECTED',
+}
+
+export enum ESkillProposalDecision {
+  APPROVE = 'approve',
+  REJECT = 'reject',
+}
+
+export enum ESkillProposalReviewStatus {
+  APPROVED = 'approved',
+  REJECTED = 'rejected',
+  NOT_FOUND = 'not_found',
+  ALREADY_REVIEWED = 'already_reviewed',
+}
+

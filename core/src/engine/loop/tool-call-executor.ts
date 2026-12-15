@@ -32,7 +32,11 @@ import {
   IClarificationCandidate,
   IArtifactTmpManager,
 } from '../../contracts';
-import { CallToolResponseDto, McpToolDto } from '../../contracts/dtos/mcp.dto';
+import {
+  CallToolRequestDto,
+  CallToolResponseDto,
+  McpToolDto,
+} from '../../contracts/dtos/mcp.dto';
 import {
   ConversationArtifactEnvelope,
   IConversationArtifactStore,
@@ -61,11 +65,18 @@ import {
 import { PiiScrubberUtil } from '../../common/text/pii/pii-scrubber.util';
 import { formatActionSummary } from '../../common/action-summary';
 import { MemoryManagerService } from '../../memory/memory-manager.service';
-import { ToolRepeatGuard } from './guards/tool-repeat-guard';
+import {
+  type RepeatPolicyResult,
+  ToolRepeatGuard,
+} from './guards/tool-repeat-guard';
 import { InsertAccumulator } from './guards/insert-accumulator';
 import { ToolRiskGate } from './guards/tool-risk-gate';
 import { ToolFailureReflector } from './reflection/tool-failure-reflector';
 import { tryOffloadPayloadToDisk } from './utils/tool-payload-offloader.util';
+import {
+  isDelegatedAuthTool,
+  sanitizeDelegatedToolOutput,
+} from './utils/untrusted-tool-output.util';
 import {
   extractMissingElicitationSpec,
   normalizeLlmElicitationSpec,
@@ -523,46 +534,50 @@ export class ToolCallExecutor {
   private async checkRepeatOrSeededCache(
     name: string,
     signature: string,
-    attempts: number,
+    policy: RepeatPolicyResult,
     displayName: string,
     argsPreview: string,
     toolCallId: string,
     friendlySummary?: string,
   ): Promise<string | undefined> {
-    const inTurnCached =
-      attempts > 1 ? this.repeatGuard.getCachedSuccess(signature) : undefined;
-    if (inTurnCached) {
-      return this.reuseCachedCall(
+    if (policy.cacheable) {
+      const inTurnCached =
+        policy.attempts > 1
+          ? this.repeatGuard.getCachedSuccess(signature)
+          : undefined;
+      if (inTurnCached) {
+        return this.reuseCachedCall(
+          displayName,
+          argsPreview,
+          policy.attempts,
+          inTurnCached,
+          toolCallId,
+          friendlySummary,
+        );
+      }
+
+      const seededPrior = this.repeatGuard.getSeededPriorSuccess(
         displayName,
         argsPreview,
-        attempts,
-        inTurnCached,
-        toolCallId,
-        friendlySummary,
       );
+      if (seededPrior) {
+        return this.reuseCachedCall(
+          displayName,
+          argsPreview,
+          Math.max(2, policy.attempts),
+          seededPrior,
+          toolCallId,
+          friendlySummary,
+        );
+      }
     }
 
-    const seededPrior = this.repeatGuard.getSeededPriorSuccess(
-      displayName,
-      argsPreview,
-    );
-    if (seededPrior) {
-      return this.reuseCachedCall(
-        displayName,
-        argsPreview,
-        Math.max(2, attempts),
-        seededPrior,
-        toolCallId,
-        friendlySummary,
-      );
-    }
-
-    if (attempts > ORCHESTRATION_CONSTANTS.MAX_SAME_TOOL_CALL_REPEATS) {
+    if (policy.attempts > policy.limit) {
       return this.blockRepeatedCall(
         name,
         displayName,
         argsPreview,
-        attempts,
+        policy.attempts,
         toolCallId,
         friendlySummary,
       );
@@ -579,11 +594,15 @@ export class ToolCallExecutor {
     friendlySummary?: string,
   ): Promise<string> {
     const signature = `${name}:${JSON.stringify(args)}`;
-    const attempts = this.repeatGuard.recordAttempt(signature);
+    const policy = this.repeatGuard.evaluateAttempt(
+      signature,
+      ORCHESTRATION_CONSTANTS.MAX_SAME_TOOL_CALL_REPEATS,
+      isDelegatedAuthTool(this.mcpTools, name),
+    );
     const shortCircuit = await this.checkRepeatOrSeededCache(
       name,
       signature,
-      attempts,
+      policy,
       displayName,
       argsPreview,
       toolCallId,
@@ -615,6 +634,7 @@ export class ToolCallExecutor {
         signature,
         toolCallId,
         friendlySummary,
+        policy.cacheable,
       );
       if (this.riskGate.completeIdempotency && idempotency.key) {
         await this.riskGate.completeIdempotency(idempotency.key, result);
@@ -769,7 +789,8 @@ export class ToolCallExecutor {
   ): Promise<CallToolResponseDto> {
     const { provider, rawName } = this.resolveToolCall(name);
     const effectiveArgs = this.withDefaultTurnId(name, rawName, args);
-    const callDto = {
+    const conversationId = this.dto.conversationId ?? this.dto.channelId;
+    const callDto: CallToolRequestDto = {
       provider,
       name: rawName,
       args: effectiveArgs,
@@ -777,6 +798,9 @@ export class ToolCallExecutor {
       workspaceId: this.dto.workspaceId,
       messageId: this.dto.messageId,
     };
+    if (conversationId) {
+      callDto.conversationId = conversationId;
+    }
     const context = this.buildToolContext(rawName);
     return context
       ? this.toolProvider.callTool(callDto, this.signal, context)
@@ -788,9 +812,17 @@ export class ToolCallExecutor {
     rawName: string,
     args: Record<string, unknown>,
   ): Record<string, unknown> {
+    if (!this.dto.messageId) {
+      return args;
+    }
+    const isPlaceholderTurnId =
+      typeof args.turnId === 'string' && args.turnId.trim().toLowerCase() === 'current';
+    const forceMessageTurnId =
+      isDelegatedAuthTool(this.mcpTools, name) || isPlaceholderTurnId;
     if (
-      !this.dto.messageId ||
-      (typeof args.turnId === 'string' && args.turnId.trim())
+      !forceMessageTurnId &&
+      typeof args.turnId === 'string' &&
+      args.turnId.trim()
     ) {
       return args;
     }
@@ -831,6 +863,7 @@ export class ToolCallExecutor {
     signature: string,
     toolCallId: string,
     friendlySummary?: string,
+    cacheable = true,
   ): Promise<string> {
     this.logger.log(`tool_call ${displayName} args=${JSON.stringify(args)}`);
     await this.emitToolCall(displayName, argsPreview, toolCallId, friendlySummary);
@@ -890,23 +923,56 @@ export class ToolCallExecutor {
       this.consecutiveFailuresByTool.delete(name);
     }
 
-    await this.recordResult(
-      displayName,
-      status,
-      resultPreview,
-      argsPreview,
-      toolCallId,
-      friendlySummary,
-    );
-    const feedText = await this.finalizeToolFeed(
+    return this.recordAndFinalizeToolResult({
       name,
       displayName,
       status,
       text,
       rawText,
+      resultPreview,
+      argsPreview,
+      signature,
+      toolCallId,
+      friendlySummary,
+      cacheable,
+    });
+  }
+
+  private async recordAndFinalizeToolResult(params: {
+    name: string;
+    displayName: string;
+    status: EStepExecutionStatus;
+    text: string;
+    rawText: string;
+    resultPreview: string;
+    argsPreview: string;
+    signature: string;
+    toolCallId: string;
+    friendlySummary?: string;
+    cacheable: boolean;
+  }): Promise<string> {
+    await this.recordResult(
+      params.displayName,
+      params.status,
+      params.resultPreview,
+      params.argsPreview,
+      params.toolCallId,
+      params.friendlySummary,
     );
-    if (status === 'success') {
-      this.repeatGuard.cacheSuccess(signature, resultPreview, feedText);
+    const feedText = await this.finalizeToolFeed(
+      params.name,
+      params.displayName,
+      params.status,
+      params.text,
+      params.rawText,
+    );
+    if (params.status === 'success') {
+      this.repeatGuard.cacheSuccess(
+        params.signature,
+        params.resultPreview,
+        feedText,
+        params.cacheable,
+      );
     }
     return feedText;
   }
@@ -921,8 +987,11 @@ export class ToolCallExecutor {
     toolCallId: string,
     friendlySummary?: string,
   ): Promise<string | undefined> {
-    if (
+    const checkCompletedDuplicate =
       this.riskGate.isDestructive(name) &&
+      !isDelegatedAuthTool(this.mcpTools, name);
+    if (
+      checkCompletedDuplicate &&
       matchesCompletedApprovedCall(
         displayName,
         argsPreview,
@@ -1188,7 +1257,9 @@ export class ToolCallExecutor {
         turnId,
         this.tmpManager,
       );
-      if (offloaded) return offloaded;
+      if (offloaded) {
+        return sanitizeDelegatedToolOutput(this.mcpTools, name, offloaded);
+      }
 
       const convId = this.dto.conversationId ?? this.dto.channelId;
       if (
@@ -1206,10 +1277,15 @@ export class ToolCallExecutor {
           ...record,
           note: CONV_ARTIFACT_OFFLOAD_NOTE,
         };
-        return JSON.stringify(envelope);
+        return sanitizeDelegatedToolOutput(
+          this.mcpTools,
+          name,
+          JSON.stringify(envelope),
+        );
       }
     }
-    return this.capForFeed(text);
+    const prepared = this.capForFeed(text);
+    return sanitizeDelegatedToolOutput(this.mcpTools, name, prepared);
   }
 
   // Cắt kết quả tool theo ngân sách ký tự của model trước khi đưa lại cho LLM.

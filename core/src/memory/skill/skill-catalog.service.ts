@@ -177,6 +177,37 @@ export class SkillCatalogService implements ISkillCatalogReader {
     return records;
   }
 
+  /** Atomically upserts a tenant skill override with updated instructions and invalidates cache. */
+  async upsertTenantOverride(
+    base: ISkillPlaybookDetail,
+    tenantId: string,
+    instructions: string,
+  ): Promise<SkillRecord> {
+    const nextMetadata: Record<string, unknown> = { ...(base.metadata ?? {}) };
+    if (base.tenantId !== tenantId) {
+      nextMetadata.clonedFromDefault = true;
+    }
+
+    const saved = await this.prisma.skill.upsert({
+      where: { tenantId_slug: { tenantId, slug: base.slug } },
+      update: { instructions },
+      create: {
+        tenantId,
+        slug: base.slug,
+        name: base.name,
+        description: base.description,
+        instructions,
+        tools: base.tools,
+        tags: base.tags,
+        isActive: true,
+        metadata: nextMetadata as Prisma.InputJsonObject,
+      },
+    });
+    await this.invalidateCatalogCache(tenantId);
+    this.logger.log(`upsertTenantOverride() tenantId=${tenantId} slug="${base.slug}"`);
+    return mapPrismaSkillToRecord(saved);
+  }
+
   private async fetchVisibleActiveFromDb(
     tenantId: string,
   ): Promise<SkillRecord[]> {

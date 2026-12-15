@@ -294,6 +294,34 @@ Khi người dùng gửi ảnh hóa đơn/biên lai và yêu cầu ghi sổ Goog
 2. Giữ nguyên dạng chuỗi (không ép \\\`int\\\`/\\\`float\\\`) cho các cột ID dài >= 15 chữ số hoặc có số \\\`0\\\` ở đầu (\\\`bank_account\\\`, \\\`tracking_number\\\`, \\\`citizen_id\\\`, \\\`phone\\\`) để không bị biến thành ký hiệu khoa học \\\`E+\\\`.
 3. Số tiền/phí có dấu phẩy thập phân kiểu châu Âu (\\\`125,50\\\` hoặc \\\`1.250.000,00\\\`) cần chuẩn hóa về số thực/số nguyên chuẩn trước khi ghi vào cột số của Google Sheets.`,
   },
+  {
+    slug: 'web-portal-data-extraction',
+    name: 'Thu thập bảng & file từ cổng web không có API (Playwright)',
+    description:
+      'Mở cổng web đối tác/thống kê bằng browser tool, xuất bảng DOM hoặc file tải về sang /tmp/artifacts/{turnId}/ và chuẩn hóa bằng Python thay vì đọc HTML thô.',
+    tools: [
+      'browser_open',
+      'browser_snapshot',
+      'browser_extract_table_to_artifact',
+      'browser_download_to_artifact',
+      'run_python',
+    ],
+    tags: ['web', 'portal', 'browser', 'playwright', 'scrape', 'crawl', 'cổng web'],
+    metadata: {
+      autoLoad: true,
+      triggers: [
+        'lấy bảng dữ liệu từ trang web đưa vào google sheet',
+        'mở cổng đối tác bằng trình duyệt để tải file báo cáo csv',
+        'thu thập số liệu từ portal không có api',
+      ],
+    },
+    instructions: `# Thu thập dữ liệu cổng web không có API (Tiết kiệm token)
+
+1. Gọi \\\`browser_open\\\` tới URL đích (không bao giờ truy cập IP nội bộ/localhost).
+2. Quan sát cấu trúc qua \\\`browser_snapshot\\\` (chỉ đọc interactive refs \\\`[e1]\\\`, \\\`[e2]\\\` và tóm tắt ngắn).
+3. Gặp màn hình đăng nhập mật khẩu/OTP hoặc CAPTCHA → DỪNG NGAY và yêu cầu người dùng tự đăng nhập/xử lý thủ công.
+4. Nếu trang có bảng số liệu hoặc nút tải CSV/XLSX: ưu tiên gọi \\\`browser_extract_table_to_artifact\\\` hoặc \\\`browser_download_to_artifact\\\` (kèm \\\`turnId\\\`) để ghi thẳng vào \\\`/tmp/artifacts/{turnId}/\\\`, rồi gọi \\\`compute.run_python\\\` chuẩn hóa dữ liệu.`,
+  },
 ];
 
 async function main() {

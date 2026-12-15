@@ -304,3 +304,53 @@ model AuditLog {
   @@index([citedRuleId])
   @@map("audit_logs")
 }
+
+// ====================================================
+// 6. CLOSED-LOOP SKILL LEARNING FROM HITL
+// ====================================================
+
+enum SkillProposalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+model HitlEditEvent {
+  id           String   @id @default(uuid(7)) @db.Uuid
+  tenantId     String   @default("default") @map("tenant_id") @db.VarChar(100)
+  userId       String   @map("user_id") @db.Uuid
+  checkpointId String   @map("checkpoint_id") @db.Uuid
+  provider     String   @db.VarChar(100)
+  toolName     String   @map("tool_name") @db.VarChar(100)
+  actionType   String   @map("action_type") @db.VarChar(30)
+  originalArgs Json     @default("{}") @map("original_args") @db.JsonB
+  editedArgs   Json     @default("{}") @map("edited_args") @db.JsonB
+  diffKeys     String[] @default([]) @map("diff_keys")
+  fingerprint  String   @db.VarChar(64)
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  @@index([tenantId, fingerprint, createdAt(sort: Desc)], map: "idx_hitl_edit_tenant_fp")
+  @@index([tenantId, createdAt(sort: Desc)], map: "idx_hitl_edit_tenant_created")
+  @@map("hitl_edit_events")
+}
+
+model SkillLearningProposal {
+  id            String              @id @default(uuid(7)) @db.Uuid
+  tenantId      String              @default("default") @map("tenant_id") @db.VarChar(100)
+  skillSlug     String              @map("skill_slug") @db.VarChar(100)
+  provider      String              @db.VarChar(100)
+  toolName      String              @map("tool_name") @db.VarChar(100)
+  fingerprint   String              @db.VarChar(64)
+  proposedRule  String              @map("proposed_rule") @db.Text
+  sampleSummary String?             @map("sample_summary") @db.Text
+  evidenceCount Int                 @default(3) @map("evidence_count")
+  status        SkillProposalStatus @default(PENDING)
+  notifiedAt    DateTime?           @map("notified_at") @db.Timestamptz
+  reviewedAt    DateTime?           @map("reviewed_at") @db.Timestamptz
+  createdAt     DateTime            @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt     DateTime            @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  @@unique([tenantId, fingerprint], map: "uq_skill_proposal_tenant_fp")
+  @@index([tenantId, status, createdAt(sort: Desc)], map: "idx_skill_proposal_tenant_status")
+  @@map("orchestration_skill_proposals")
+}

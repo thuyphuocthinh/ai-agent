@@ -21,3 +21,5 @@ export * from './application/telegram/telegram-attachment.service';
 export * from './application/telegram/telegram-turn-streamer.service';
 export * from './application/runs/runs.service';
 export * from './application/runs/daily-briefing.cron';
+export * from './application/runs/daily-etl.cron';
+export * from './application/runs/skill-learning.cron';

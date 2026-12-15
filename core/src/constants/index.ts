@@ -8,4 +8,5 @@ export * from './cache.constant';
 export * from './queue.constant';
 export * from './engine-literals.constant';
 export * from './attachment.constant';
+export * from './skill-learning.constant';
 export * from './prompts';

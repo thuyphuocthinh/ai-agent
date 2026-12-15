@@ -38,6 +38,11 @@ import { SkillCatalogService } from './memory/skill/skill-catalog.service';
 import { SKILL_CATALOG_READER } from './contracts/skill/skill-catalog-reader.interface';
 import { SKILL_MATCHER } from './contracts/skill/skill-matcher.interface';
 import { SkillMatchService } from './memory/skill/skill-match.service';
+import { SkillLearningService } from './memory/skill/skill-learning.service';
+import {
+  HITL_EDIT_RECORDER,
+  SKILL_PROPOSAL_REVIEWER,
+} from './contracts/skill/skill-learning.interface';
 import { ReadSkillTool } from './infrastructure/tools/native/read-skill.tool';
 import { ReadConversationArtifactTool } from './infrastructure/tools/native/read-conversation-artifact.tool';
 import { SearchConversationHistoryTool } from './infrastructure/tools/native/search-conversation-history.tool';
@@ -114,6 +119,8 @@ import {
   TelegramBotService,
   RunsService,
   DailyBriefingCronService,
+  DailyEtlCronService,
+  SkillLearningCronService,
 } from './api';
 import { SecurityModule } from './security';
 
@@ -168,6 +175,8 @@ import { SecurityModule } from './security';
     TelegramBotService,
     RunsService,
     DailyBriefingCronService,
+    DailyEtlCronService,
+    SkillLearningCronService,
     AiOrchestrationProcessor,
     DynamicProviderProcessor,
     {
@@ -205,6 +214,9 @@ import { SecurityModule } from './security';
     { provide: SKILL_CATALOG_READER, useExisting: SkillCatalogService },
     SkillMatchService,
     { provide: SKILL_MATCHER, useExisting: SkillMatchService },
+    SkillLearningService,
+    { provide: HITL_EDIT_RECORDER, useExisting: SkillLearningService },
+    { provide: SKILL_PROPOSAL_REVIEWER, useExisting: SkillLearningService },
     PrismaConversationCompactionRepository,
     {
       provide: CONVERSATION_COMPACTION_REPOSITORY,

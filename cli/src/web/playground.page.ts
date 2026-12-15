@@ -743,6 +743,54 @@ export const PLAYGROUND_HTML = /* html */ `<!doctype html>
     line-height: 1;
     padding: 0 4px;
     display: flex;
+  }
+  .delegated-providers-bar {
+    max-width: 800px;
+    width: 100%;
+    margin: 0 auto 8px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+  .delegated-toggle-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    background: var(--panel);
+    color: var(--text-muted);
+    font-size: 12px;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+  .delegated-toggle-pill:hover {
+    color: var(--text);
+    border-color: var(--accent);
+  }
+  .delegated-toggle-pill.active {
+    background: rgba(56, 189, 248, 0.14);
+    border-color: var(--accent);
+    color: var(--text);
+    font-weight: 600;
+  }
+  .delegated-status-note {
+    font-size: 11px;
+    color: var(--text-muted);
+  }
+  .delegated-retry-btn {
+    background: transparent;
+    border: 0;
+    color: var(--accent);
+    font-size: 11px;
+    cursor: pointer;
+    text-decoration: underline;
+    padding: 0 2px;
+  }
     align-items: center;
     justify-content: center;
   }
@@ -1251,6 +1299,7 @@ export const PLAYGROUND_HTML = /* html */ `<!doctype html>
       </div>
       <div id="upload-status" class="upload-status" role="status" aria-live="polite"></div>
       <div id="attachment-preview" class="attachment-preview" style="display: none;"></div>
+      <div id="delegated-providers-bar" class="delegated-providers-bar" style="display: none;"></div>
       <form id="form">
         <input type="file" id="file-input" accept="image/png,image/jpeg,image/webp,image/gif,.csv,.tsv,.xls,.xlsx,text/csv,text/tab-separated-values,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" multiple style="display: none;" />
         <button id="attach-btn" type="button" class="attach-btn" aria-label="Đính kèm tối đa 10 file (CSV, TSV, XLS, XLSX) hoặc 5 ảnh" title="Đính kèm tối đa 10 file dữ liệu (CSV, TSV, XLS, XLSX, tối đa 10MB/file, 50MB/lượt) hoặc 5 ảnh (PNG, JPG, WEBP, GIF)">
@@ -3060,12 +3109,14 @@ export const PLAYGROUND_HTML = /* html */ `<!doctype html>
 
     var imageAtts = currentAttachments.filter(function (a) { return a.kind === 'image'; });
     var fileAtts = currentAttachments.filter(function (a) { return a.kind === 'file'; });
+    var selectedAllowedProviders = buildAllowedProvidersFromDelegatedToggles();
     var payload = {
       prompt: text || (fileAtts.length > 0 && imageAtts.length === 0
         ? 'Phân tích file dữ liệu đính kèm'
         : 'Phân tích tài liệu hình ảnh đính kèm'),
       sessionId: sessionId || undefined,
       workflowId: (workflowSelect && workflowSelect.value) ? workflowSelect.value : undefined,
+      allowedProviders: selectedAllowedProviders,
     };
     if (imageAtts.length === 1) {
       payload.imageUrl = imageAtts[0].publicUrl;
@@ -3653,19 +3704,130 @@ export const PLAYGROUND_HTML = /* html */ `<!doctype html>
     return (res && res.data !== undefined) ? res.data : res;
   }
 
+  var delegatedProvidersBar = document.getElementById('delegated-providers-bar');
+  var cachedIntegrationItems = [];
+  var enabledDelegatedProviders = {};
+
+  var INTEGRATION_TYPE_LABELS = {
+    oauth2: 'OAuth2',
+    form: 'Database/Form',
+    native: 'Built-in Native',
+    delegated: 'On-Demand',
+  };
+
+  function getEnabledDelegatedIds() {
+    return Object.keys(enabledDelegatedProviders).filter(function (id) {
+      return Boolean(enabledDelegatedProviders[id]);
+    });
+  }
+
+  function buildAllowedProvidersFromDelegatedToggles() {
+    var activeDelegated = getEnabledDelegatedIds();
+    if (activeDelegated.length === 0) return undefined;
+
+    var allowed = [];
+    var seen = {};
+    function pushUnique(id) {
+      if (!id || seen[id]) return;
+      seen[id] = true;
+      allowed.push(id);
+    }
+
+    cachedIntegrationItems.forEach(function (item) {
+      if (item && item.isConnected && (item.type === 'oauth2' || item.type === 'form')) {
+        pushUnique(item.providerId);
+      }
+    });
+    pushUnique('compute');
+    activeDelegated.forEach(pushUnique);
+    return allowed;
+  }
+
+  function renderDelegatedTogglesLoading() {
+    if (!delegatedProvidersBar) return;
+    delegatedProvidersBar.style.display = 'flex';
+    delegatedProvidersBar.innerHTML = '';
+    var span = document.createElement('span');
+    span.className = 'delegated-status-note';
+    span.textContent = 'Đang tải công cụ tuỳ chọn...';
+    delegatedProvidersBar.appendChild(span);
+  }
+
+  function renderDelegatedTogglesError() {
+    if (!delegatedProvidersBar) return;
+    delegatedProvidersBar.style.display = 'flex';
+    delegatedProvidersBar.innerHTML = '';
+
+    var span = document.createElement('span');
+    span.className = 'delegated-status-note';
+    span.textContent = 'Không tải được công cụ tuỳ chọn.';
+    delegatedProvidersBar.appendChild(span);
+
+    var retryBtn = document.createElement('button');
+    retryBtn.type = 'button';
+    retryBtn.className = 'delegated-retry-btn';
+    retryBtn.textContent = 'Thử lại';
+    retryBtn.onclick = function () { loadIntegrationsStatus(); };
+    delegatedProvidersBar.appendChild(retryBtn);
+  }
+
+  function renderDelegatedTogglesSuccess(items) {
+    if (!delegatedProvidersBar) return;
+    var delegatedItems = items.filter(function (item) {
+      return item && item.type === 'delegated';
+    });
+
+    delegatedProvidersBar.innerHTML = '';
+    if (delegatedItems.length === 0) {
+      delegatedProvidersBar.style.display = 'none';
+      return;
+    }
+
+    delegatedProvidersBar.style.display = 'flex';
+    delegatedItems.forEach(function (item) {
+      var id = String(item.providerId || '');
+      if (!id) return;
+      var active = Boolean(enabledDelegatedProviders[id]);
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = active ? 'delegated-toggle-pill active' : 'delegated-toggle-pill';
+      btn.setAttribute('data-delegated-provider', id);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+      if (item.description) {
+        btn.title = String(item.description);
+      }
+      btn.textContent = '🌐 ' + String(item.name || id);
+      btn.onclick = function () {
+        enabledDelegatedProviders[id] = !enabledDelegatedProviders[id];
+        renderDelegatedTogglesSuccess(cachedIntegrationItems);
+      };
+      delegatedProvidersBar.appendChild(btn);
+    });
+  }
+
   function loadIntegrationsStatus() {
-    if (!integrationsGrid) return;
+    renderDelegatedTogglesLoading();
     fetch('/api/integrations/status')
       .then(function (res) { return res.json(); })
       .then(function (raw) {
         var items = unwrapApiData(raw);
         if (!Array.isArray(items)) {
-          integrationsGrid.innerHTML = '<div style="color:var(--err);padding:16px;text-align:center;grid-column:1/-1;">Không tải được dữ liệu tích hợp</div>';
+          renderDelegatedTogglesError();
+          if (integrationsGrid) {
+            integrationsGrid.innerHTML = '<div style="color:var(--err);padding:16px;text-align:center;grid-column:1/-1;">Không tải được dữ liệu tích hợp</div>';
+          }
           return;
         }
 
+        cachedIntegrationItems = items;
+        renderDelegatedTogglesSuccess(items);
+
+        if (!integrationsGrid) return;
+
         var total = items.length;
-        var connected = items.filter(function (i) { return i.isConnected; }).length;
+        var connected = items.filter(function (i) {
+          return i.isConnected && i.type !== 'delegated';
+        }).length;
 
         if (statTotalEl) statTotalEl.textContent = 'Tổng: ' + total + ' công cụ';
         if (statConnectedEl) statConnectedEl.textContent = 'Đã kết nối: ' + connected;
@@ -3681,14 +3843,19 @@ export const PLAYGROUND_HTML = /* html */ `<!doctype html>
         }
 
         integrationsGrid.innerHTML = items.map(function (item) {
-          var typeLabel = item.type === 'oauth2' ? 'OAuth2' : item.type === 'form' ? 'Database/Form' : 'Built-in Native';
-          var badgeHtml = item.isConnected
-            ? '<span class="integration-badge badge-connected"><span class="db-dot"></span> Đã kết nối</span>'
-            : '<span class="integration-badge badge-disconnected">⚪ Chưa kết nối</span>';
+          var typeLabel = INTEGRATION_TYPE_LABELS[item.type] || 'Built-in Native';
+          var badgeHtml = '<span class="integration-badge badge-disconnected">⚪ Chưa kết nối</span>';
+          if (item.type === 'delegated') {
+            badgeHtml = '<span class="integration-badge badge-connected">Bật theo yêu cầu</span>';
+          } else if (item.isConnected) {
+            badgeHtml = '<span class="integration-badge badge-connected"><span class="db-dot"></span> Đã kết nối</span>';
+          }
 
           var actionHtml = '';
           if (item.type === 'native') {
             actionHtml = '<button class="subtle-btn" disabled style="opacity:0.6;cursor:default;">Tích hợp sẵn</button>';
+          } else if (item.type === 'delegated') {
+            actionHtml = '<button class="subtle-btn" disabled style="opacity:0.65;cursor:default;">Bật ở khung chat</button>';
           } else if (item.isConnected) {
             actionHtml = '<button class="danger-btn" data-integration-action="disconnect" data-provider="' + escapeHtml(item.providerId) + '">Ngắt kết nối</button>';
           } else if (item.type === 'oauth2') {
@@ -3712,7 +3879,10 @@ export const PLAYGROUND_HTML = /* html */ `<!doctype html>
       })
       .catch(function (err) {
         console.warn('loadIntegrationsStatus error:', err);
-        integrationsGrid.innerHTML = '<div style="color:var(--err);padding:16px;text-align:center;grid-column:1/-1;">Lỗi kết nối tới Integrations API</div>';
+        renderDelegatedTogglesError();
+        if (integrationsGrid) {
+          integrationsGrid.innerHTML = '<div style="color:var(--err);padding:16px;text-align:center;grid-column:1/-1;">Lỗi kết nối tới Integrations API</div>';
+        }
       });
   }
 

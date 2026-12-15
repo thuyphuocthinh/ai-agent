@@ -1,6 +1,7 @@
 import { DEFAULT_DEV_USER_ID } from '../../constants';
 import { DEFAULT_INTEGRATION_OWNER_ID, IntegrationsService } from './integrations.service';
 import { McpAuthClientService } from '../../infrastructure/tools/mcp/mcp-auth-client.service';
+import type { McpCatalogClientService } from '../../infrastructure/tools/mcp/mcp-catalog-client.service';
 import { NativeToolRegistryService } from '../../infrastructure/tools/native/native-tool-registry.service';
 
 describe('IntegrationsService', () => {
@@ -62,6 +63,46 @@ describe('IntegrationsService', () => {
       expect(statuses.length).toBeGreaterThan(0);
       const github = statuses.find((s) => s.providerId === 'github');
       expect(github?.isConnected).toBe(false);
+    });
+
+    it('maps catalog delegated providers dynamically while excluding system providers', async () => {
+      const mockCatalog = {
+        getProviders: jest.fn().mockResolvedValue([
+          {
+            id: 'delegated_browser',
+            label: 'On-Demand Browser',
+            description: 'Browse web portals on demand',
+            authType: 'delegated',
+            endpointPath: '/mcp/delegated_browser',
+          },
+          {
+            id: 'compute',
+            label: 'Python Compute',
+            description: 'System sandbox',
+            authType: 'system',
+            endpointPath: '/mcp/compute',
+          },
+        ]),
+      } as unknown as McpCatalogClientService;
+
+      const withCatalog = new IntegrationsService(
+        mockMcpAuthClient,
+        mockNativeRegistry,
+        mockCatalog,
+      );
+      const statuses = await withCatalog.getStatuses('user-1');
+
+      const delegated = statuses.find((s) => s.providerId === 'delegated_browser');
+      expect(delegated).toEqual(
+        expect.objectContaining({
+          providerId: 'delegated_browser',
+          name: 'On-Demand Browser',
+          type: 'delegated',
+          isConnected: true,
+          status: 'delegated',
+        }),
+      );
+      expect(statuses.find((s) => s.providerId === 'compute')).toBeUndefined();
     });
   });
 

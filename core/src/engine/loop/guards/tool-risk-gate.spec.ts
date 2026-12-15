@@ -589,5 +589,43 @@ describe('ToolRiskGate', () => {
       expect(resRead.success).toBe(true);
       expect(mockIdempotency.acquireForTool).not.toHaveBeenCalled();
     });
+
+    it('acquireIdempotency() bypasses IdempotencyManager cho DELEGATED stateful mutating tools nhung giu nguyên tool chuẩn', async () => {
+      const mockIdempotency = {
+        acquireForTool: jest.fn().mockResolvedValue({ success: false, reason: 'duplicate' }),
+      };
+
+      const gate = new ToolRiskGate({
+        dto: baseDto,
+        mcpTools: [
+          {
+            name: 'browser_click',
+            inputSchema: {},
+            authType: 'DELEGATED',
+            annotations: { readOnlyHint: false, destructiveHint: true },
+          },
+          {
+            name: 'cancel_order',
+            inputSchema: {},
+            annotations: { readOnlyHint: false, destructiveHint: true },
+          },
+        ],
+        strategy: createStrategy(),
+        model: 'gemini-2.0-flash',
+        circuitBreaker,
+        logger,
+        signal: new AbortController().signal,
+        insertAccumulator: new InsertAccumulator(),
+        idempotencyManager: mockIdempotency as never,
+      });
+
+      const delegatedRes = await gate.acquireIdempotency('browser_click', { target: '[e3]' });
+      expect(delegatedRes.success).toBe(true);
+      expect(mockIdempotency.acquireForTool).not.toHaveBeenCalled();
+
+      const standardRes = await gate.acquireIdempotency('cancel_order', { orderId: '1' });
+      expect(standardRes.success).toBe(false);
+      expect(mockIdempotency.acquireForTool).toHaveBeenCalledTimes(1);
+    });
   });
 });

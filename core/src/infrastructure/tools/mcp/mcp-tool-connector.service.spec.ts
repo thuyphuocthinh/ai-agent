@@ -295,6 +295,18 @@ describe('Tool Connectors', () => {
             authHeader: 'Bearer jwt-scope',
             allowedProviders: ['google_sheets', 'google_drive'],
           });
+
+          await connector.callTool({
+            provider: testProvider,
+            name: 'read_item',
+            args: { id: 1 },
+            conversationId: 'conv-header-1',
+          });
+          expect(storeInsideRun).toEqual({
+            authHeader: undefined,
+            allowedProviders: undefined,
+            conversationId: 'conv-header-1',
+          });
         } finally {
           delete AGENT_REGISTRY[testProvider];
           jest.restoreAllMocks();

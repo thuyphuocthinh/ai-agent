@@ -150,3 +150,18 @@ export type TelegramElicitationStepOutcome =
       collectedArgs: Record<string, unknown>;
     }
   | { status: 'completed'; collectedArgs: Record<string, unknown> };
+
+export interface TelegramSkillProposalView {
+  text: string;
+  keyboard: TelegramInlineKeyboardButton[][];
+}
+
+export interface TelegramSkillProposalFeedback {
+  answerText: string;
+  editedText?: string;
+}
+
+export interface TelegramNotifyTarget {
+  botToken: string;
+  chatId: number;
+}

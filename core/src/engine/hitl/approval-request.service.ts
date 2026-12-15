@@ -28,6 +28,11 @@ import { TurnEventRecorderService } from '../orchestrator/turn/turn-event-record
 import { resolveElicitClaimUpdate } from './utils/elicitation-validation.util';
 import { buildHitlOutcome } from './utils/hitl-outcome.util';
 import type { HitlOutcomeDto } from '../../contracts/dtos/message-client.dto';
+import {
+  HITL_EDIT_RECORDER,
+  type IHitlEditRecorder,
+} from '../../contracts/skill/skill-learning.interface';
+import { buildHitlEditEventInput } from '../../common/text/hitl-skill-rule.util';
 
 @Injectable()
 export class ApprovalRequestService {
@@ -43,6 +48,9 @@ export class ApprovalRequestService {
     private readonly eventLog?: ITurnEventLog,
     @Optional()
     private readonly turnRecorder?: TurnEventRecorderService,
+    @Optional()
+    @Inject(HITL_EDIT_RECORDER)
+    private readonly hitlEditRecorder?: IHitlEditRecorder,
   ) { }
 
   async findPendingCheckpoint(
@@ -77,6 +85,7 @@ export class ApprovalRequestService {
       claimPayload.selectedProvider = dto.selectedCandidateId ?? dto.selectedProvider;
     }
 
+    const originalPendingTool = checkpoint.pendingTool;
     const { claimed } = await this.checkpoint.claim(claimPayload);
     if (!claimed) {
       throw new RpcException(ORCHESTRATION_ERROR.CHECKPOINT_ALREADY_RESOLVED);
@@ -88,8 +97,28 @@ export class ApprovalRequestService {
       return;
     }
 
+    await this.recordCorrectionSafely(dto, checkpoint, originalPendingTool);
     await this.enqueueApprovalJob(checkpoint, dto.userId, dto.authHeader);
     await this.persistHitlOutcomeSafely(checkpoint, hitlOutcome);
+  }
+
+  private async recordCorrectionSafely(
+    dto: ResolveApprovalRequestDto,
+    checkpoint: CheckpointResponseDto,
+    originalPendingTool: PendingToolCall | null | undefined,
+  ): Promise<void> {
+    if (!this.hitlEditRecorder) return;
+    const input = buildHitlEditEventInput(dto, checkpoint, originalPendingTool);
+    if (!input) return;
+
+    try {
+      await this.hitlEditRecorder.recordHitlCorrection(input);
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : String(error);
+      this.logger.warn(
+        `recordCorrectionSafely() failed for checkpoint ${checkpoint.id}: ${msg}`,
+      );
+    }
   }
 
   private async persistHitlOutcomeSafely(

@@ -52,4 +52,21 @@ describe('executeApprovedTool', () => {
     const out = await executeApprovedTool({ toolProvider }, checkpoint, pendingTool);
     expect(out.isError).toBe(false);
   });
+
+  it('forwards checkpoint conversationId (or channelId fallback) into callTool dto', async () => {
+    const toolProvider = makeProvider({ content: [{ type: 'text', text: 'ok' }] });
+
+    await executeApprovedTool(
+      { toolProvider },
+      { id: 'cp-2', userId: 'u1', workspaceId: 'w1', replyMessageId: 'm-2', conversationId: 'conv-hitl-1' },
+      pendingTool,
+    );
+
+    expect(toolProvider.callTool).toHaveBeenCalledWith(
+      expect.objectContaining({
+        conversationId: 'conv-hitl-1',
+        messageId: 'm-2',
+      }),
+    );
+  });
 });

@@ -15,10 +15,16 @@ import {
 
 interface ProviderMetadata {
   name: string;
-  type: 'oauth2' | 'form' | 'native';
+  type: 'oauth2' | 'form' | 'native' | 'delegated';
   description: string;
   fields?: IntegrationFormFieldDto[];
 }
+
+const CATALOG_AUTH_TYPE_MAP: Readonly<Record<string, ProviderMetadata['type']>> = {
+  form: 'form',
+  oauth2: 'oauth2',
+  delegated: 'delegated',
+};
 
 // Dùng chung DEFAULT_DEV_USER_ID để token OAuth lưu từ Playground khớp trực tiếp với AgentDiscoveryService lúc chat.
 export const DEFAULT_INTEGRATION_OWNER_ID = DEFAULT_DEV_USER_ID;
@@ -114,12 +120,16 @@ export class IntegrationsService {
     for (const item of catalogProviders) {
       if (item.authType === 'system') continue;
       const fallback = metadataByProvider.get(item.id);
-      metadataByProvider.set(item.id, {
+      const resolvedType = CATALOG_AUTH_TYPE_MAP[item.authType] ?? 'oauth2';
+      const nextMeta: ProviderMetadata = {
         name: item.label || fallback?.name || item.id,
-        type: item.authType === 'form' ? 'form' : 'oauth2',
+        type: resolvedType,
         description: item.description || fallback?.description || '',
-        ...(fallback?.fields ? { fields: fallback.fields } : {}),
-      });
+      };
+      if (fallback?.fields) {
+        nextMeta.fields = fallback.fields;
+      }
+      metadataByProvider.set(item.id, nextMeta);
     }
 
     const result: IntegrationStatusItemDto[] = [];
@@ -127,13 +137,19 @@ export class IntegrationsService {
     // 1. Static MCP & Form Providers (ưu tiên metadata từ mcp_server /providers)
     for (const [providerId, meta] of metadataByProvider.entries()) {
       const authInfo = statusMap.get(providerId);
+      let isConnected = authInfo?.is_connected ?? false;
+      let status = authInfo?.status ?? 'disconnected';
+      if (meta.type === 'delegated') {
+        isConnected = true;
+        status = 'delegated';
+      }
       result.push({
         providerId,
         name: meta.name,
         type: meta.type,
         description: meta.description,
-        isConnected: authInfo?.is_connected ?? false,
-        status: authInfo?.status ?? 'disconnected',
+        isConnected,
+        status,
         connectedAt: authInfo?.connected_at ?? null,
         fields: meta.fields,
       });

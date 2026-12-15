@@ -348,6 +348,118 @@ describe('CliWebServer (AC-7)', () => {
       expect(rejectedApproval!.children[3].children[0].disabled).toBe(true);
       expect(createReadOnlyHitlCard({ steps: [] })).toBeNull();
     });
+
+    it('TC-10 (AC-1, AC-6): executes dynamic delegated provider toggles across Loading/Empty/Success/Error states', async () => {
+      const html = await (await get('/')).text();
+      const s = html.indexOf("var delegatedProvidersBar = document.getElementById('delegated-providers-bar');");
+      const e = html.indexOf('function loadIntegrationsStatus()', s);
+      if (s < 0 || e <= s) throw new Error('Missing delegated toggle helpers in playground HTML');
+      const slice = html.slice(s, e);
+
+      interface DelegatedDomStub {
+        tagName: string;
+        className: string;
+        textContent: string;
+        innerHTML: string;
+        title: string;
+        type: string;
+        style: { display?: string };
+        attrs: Record<string, string>;
+        children: DelegatedDomStub[];
+        onclick: (() => void) | null;
+        appendChild: (c: DelegatedDomStub) => DelegatedDomStub;
+        setAttribute: (k: string, v: string) => void;
+      }
+
+      const makeStub = (tagName: string): DelegatedDomStub => {
+        let htmlVal = '';
+        const node: DelegatedDomStub = {
+          tagName,
+          className: '',
+          textContent: '',
+          get innerHTML() {
+            return htmlVal;
+          },
+          set innerHTML(value: string) {
+            htmlVal = value;
+            if (value === '') node.children = [];
+          },
+          title: '',
+          type: '',
+          style: {},
+          attrs: {},
+          children: [],
+          onclick: null,
+          appendChild: (c: DelegatedDomStub) => {
+            node.children.push(c);
+            return c;
+          },
+          setAttribute: (k: string, v: string) => {
+            node.attrs[k] = v;
+          },
+        };
+        return node;
+      };
+
+      const barEl = makeStub('div');
+      const vm = runInNewContext(
+        `${slice}\n;({ setItems: function (arr) { cachedIntegrationItems = arr; }, renderDelegatedTogglesLoading, renderDelegatedTogglesError, renderDelegatedTogglesSuccess, buildAllowedProvidersFromDelegatedToggles })`,
+        {
+          document: {
+            getElementById: (id: string) => (id === 'delegated-providers-bar' ? barEl : null),
+            createElement: makeStub,
+          },
+          loadIntegrationsStatus: () => undefined,
+        },
+      ) as {
+        setItems: (arr: Array<Record<string, unknown>>) => void;
+        renderDelegatedTogglesLoading: () => void;
+        renderDelegatedTogglesError: () => void;
+        renderDelegatedTogglesSuccess: (arr: Array<Record<string, unknown>>) => void;
+        buildAllowedProvidersFromDelegatedToggles: () => string[] | undefined;
+      };
+
+      // 1. Loading
+      vm.renderDelegatedTogglesLoading();
+      expect(barEl.style.display).toBe('flex');
+      expect(barEl.children[0].textContent).toContain('Đang tải công cụ tuỳ chọn');
+
+      // 2. Empty (0 delegated providers) -> hidden & allowedProviders stays undefined
+      const noDelegated = [
+        { providerId: 'google_sheets', type: 'oauth2', isConnected: true },
+        { providerId: 'native_business_db', type: 'native', isConnected: true },
+      ];
+      vm.setItems(noDelegated);
+      vm.renderDelegatedTogglesSuccess(noDelegated);
+      expect(barEl.style.display).toBe('none');
+      expect(vm.buildAllowedProvidersFromDelegatedToggles()).toBeUndefined();
+
+      // 3. Success (dynamic delegated toggle rendered OFF -> clicked ON)
+      const withDelegated = [
+        ...noDelegated,
+        { providerId: 'google_drive', type: 'oauth2', isConnected: false },
+        { providerId: 'playwright', name: 'Playwright Browser', description: 'Browse', type: 'delegated', isConnected: true },
+      ];
+      vm.setItems(withDelegated);
+      vm.renderDelegatedTogglesSuccess(withDelegated);
+      expect(barEl.style.display).toBe('flex');
+      expect(barEl.children).toHaveLength(1);
+      expect(barEl.children[0].attrs['aria-pressed']).toBe('false');
+      expect(vm.buildAllowedProvidersFromDelegatedToggles()).toBeUndefined();
+
+      barEl.children[0].onclick!();
+      expect(barEl.children[0].attrs['aria-pressed']).toBe('true');
+      expect(vm.buildAllowedProvidersFromDelegatedToggles()).toEqual([
+        'google_sheets',
+        'compute',
+        'playwright',
+      ]);
+
+      // 4. Error -> shows non-blocking retry button
+      vm.renderDelegatedTogglesError();
+      expect(barEl.style.display).toBe('flex');
+      expect(barEl.children[1].textContent).toBe('Thử lại');
+    });
   });
 
   describe('proxy to core', () => {

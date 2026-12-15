@@ -1,7 +1,18 @@
 import { Readable } from 'stream';
 import type { UIMessageChunk } from 'ai';
-import { EApprovalAction, ECheckpointKind, EVercelStreamChunkType } from '@agent/core/constants';
-import type { IStorageService, TurnStream } from '../../contracts';
+import {
+  EApprovalAction,
+  ECheckpointKind,
+  ESkillProposalDecision,
+  ESkillProposalReviewStatus,
+  ESkillProposalStatus,
+  EVercelStreamChunkType,
+} from '@agent/core/constants';
+import type {
+  ISkillProposalReviewer,
+  IStorageService,
+  TurnStream,
+} from '../../contracts';
 import type { TelegramBotApiClient } from '../../infrastructure/channels/telegram/telegram-bot-api.client';
 import type { ChatService } from './chat.service';
 import { TelegramAttachmentService } from './telegram/telegram-attachment.service';
@@ -28,6 +39,7 @@ describe('TelegramBotService', () => {
   let chatService: jest.Mocked<Pick<ChatService, 'chat' | 'approve'>>;
   let storageService: jest.Mocked<IStorageService>;
   let telegramApi: jest.Mocked<TelegramBotApiClient>;
+  let proposalReviewer: jest.Mocked<ISkillProposalReviewer>;
   let service: TelegramBotService;
   const allowed = new Set<number>([999]);
 
@@ -35,6 +47,13 @@ describe('TelegramBotService', () => {
     chatService = {
       chat: jest.fn(),
       approve: jest.fn(),
+    };
+    proposalReviewer = {
+      aggregatePendingProposals: jest.fn(),
+      listProposals: jest.fn(),
+      listUnnotifiedPendingProposals: jest.fn(),
+      markProposalsNotified: jest.fn(),
+      reviewProposal: jest.fn(),
     };
     storageService = {
       createPresignedUploadUrl: jest.fn().mockResolvedValue({
@@ -64,6 +83,7 @@ describe('TelegramBotService', () => {
       telegramApi,
       attachments,
       streamer,
+      proposalReviewer,
     );
   });
 
@@ -402,6 +422,114 @@ describe('TelegramBotService', () => {
     expect(chatService.approve).toHaveBeenCalledTimes(1);
     expect(chatService.chat).toHaveBeenLastCalledWith(
       expect.objectContaining({ prompt: 'Xin chào' }),
+    );
+  });
+
+  it('handles skp skill proposal callbacks across unauthorized, success, already_reviewed, not_found, and invalid states', async () => {
+    await service.handleUpdate(
+      'tok',
+      {
+        update_id: 20,
+        callback_query: {
+          id: 'cq-unauth',
+          from: { id: 1 },
+          data: 'skp:prop-1:approve',
+          message: { message_id: 40, chat: { id: 777, type: 'private' } },
+        },
+      },
+      allowed,
+    );
+    expect(proposalReviewer.reviewProposal).not.toHaveBeenCalled();
+    expect(telegramApi.answerCallbackQuery).toHaveBeenCalledWith(
+      'tok',
+      'cq-unauth',
+      'Không có quyền thao tác.',
+    );
+
+    proposalReviewer.reviewProposal.mockResolvedValueOnce({
+      status: ESkillProposalReviewStatus.APPROVED,
+      appliedSkillSlug: 'template-preserving-etl',
+    });
+    await service.handleUpdate(
+      'tok',
+      {
+        update_id: 21,
+        callback_query: {
+          id: 'cq-ok',
+          from: { id: 1 },
+          data: 'skp:prop-1:approve',
+          message: { message_id: 41, chat: { id: 999, type: 'private' } },
+        },
+      },
+      allowed,
+    );
+    expect(proposalReviewer.reviewProposal).toHaveBeenCalledWith(
+      'prop-1',
+      ESkillProposalDecision.APPROVE,
+    );
+    expect(telegramApi.editMessageText).toHaveBeenCalledWith(
+      'tok',
+      999,
+      41,
+      expect.stringContaining('template-preserving-etl'),
+      [],
+    );
+
+    proposalReviewer.reviewProposal.mockResolvedValueOnce({
+      status: ESkillProposalReviewStatus.ALREADY_REVIEWED,
+      proposal: {
+        id: 'prop-1',
+        tenantId: 'default',
+        skillSlug: 'template-preserving-etl',
+        provider: 'google_sheets',
+        toolName: 'batch_update_values',
+        fingerprint: 'fp',
+        proposedRule: 'rule',
+        sampleSummary: 'sheetName',
+        evidenceCount: 3,
+        status: ESkillProposalStatus.APPROVED,
+        notifiedAt: null,
+        reviewedAt: new Date(),
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      },
+    });
+    await service.handleUpdate(
+      'tok',
+      {
+        update_id: 22,
+        callback_query: {
+          id: 'cq-dup',
+          from: { id: 1 },
+          data: 'skp:prop-1:reject',
+          message: { message_id: 42, chat: { id: 999, type: 'private' } },
+        },
+      },
+      allowed,
+    );
+    expect(telegramApi.answerCallbackQuery).toHaveBeenLastCalledWith(
+      'tok',
+      'cq-dup',
+      'Đề xuất này đã được xử lý trước đó.',
+    );
+
+    await service.handleUpdate(
+      'tok',
+      {
+        update_id: 23,
+        callback_query: {
+          id: 'cq-bad',
+          from: { id: 1 },
+          data: 'skp:prop-1:unknown',
+          message: { message_id: 43, chat: { id: 999, type: 'private' } },
+        },
+      },
+      allowed,
+    );
+    expect(telegramApi.answerCallbackQuery).toHaveBeenLastCalledWith(
+      'tok',
+      'cq-bad',
+      'Lựa chọn đề xuất không hợp lệ.',
     );
   });
 });
