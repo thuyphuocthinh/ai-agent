@@ -48,15 +48,12 @@ import {
   formatArgsPreview,
   formatResultPreview,
   isComputeCapableTurn,
-  isComputeSuccessExitZero,
   matchesCompletedApprovedCall,
   parseInsertValues,
 } from './utils/tool-execution.util';
 import {
   buildApprovedActionDuplicateBlockedMessage,
   buildCachedRepeatFeedText,
-  buildComputeConsecutiveLimitMessage,
-  buildComputeSuccessNextStepNote,
   buildEscalationDetail,
   buildIdempotencyBlockedMessage,
   buildMergedSqlBatchResult,
@@ -72,6 +69,16 @@ import {
 } from './guards/tool-repeat-guard';
 import { InsertAccumulator } from './guards/insert-accumulator';
 import { ToolRiskGate } from './guards/tool-risk-gate';
+import {
+  createDefaultToolGuards,
+  resolveTurnArtifactId,
+} from './guards/default-tool-guards.factory';
+import type {
+  IToolExecutionGuard,
+  IToolGuardContext,
+  IToolGuardOutcomeContext,
+  IToolGuardToolRef,
+} from '../../contracts/engine/tool-execution-guard.interface';
 import { ToolFailureReflector } from './reflection/tool-failure-reflector';
 import { tryOffloadPayloadToDisk } from './utils/tool-payload-offloader.util';
 import {
@@ -117,6 +124,7 @@ export class ToolCallExecutor {
   private readonly repeatGuard: ToolRepeatGuard;
   private readonly insertAccumulator: InsertAccumulator;
   private readonly riskGate: ToolRiskGate;
+  private readonly guards: readonly IToolExecutionGuard[];
   private readonly actionAudit?: ActionAuditService;
   private readonly tmpManager?: IArtifactTmpManager;
   private readonly conversationArtifactStore?: IConversationArtifactStore;
@@ -126,7 +134,6 @@ export class ToolCallExecutor {
   private readonly toolToProviderMap?: Map<string, string>;
   private readonly consecutiveFailuresByTool = new Map<string, number>();
   private readonly completedApprovedCalls: CompletedApprovedCall[];
-  private consecutiveComputeSuccessRuns = 0;
 
   // handleToolCall() bind + traceable() 1 LẦN ở constructor — gọi trực tiếp
   // this.handleToolCall(...) trong run() sẽ KHÔNG lên trace LangSmith.
@@ -149,6 +156,13 @@ export class ToolCallExecutor {
     this.repeatGuard = deps.repeatGuard;
     this.insertAccumulator = deps.insertAccumulator;
     this.riskGate = deps.riskGate;
+    this.guards =
+      deps.guards ??
+      createDefaultToolGuards({
+        dto: options.dto,
+        mcpTools: options.mcpTools,
+        tmpManager: deps.tmpManager,
+      });
     this.actionAudit = deps.actionAudit;
     this.tmpManager = deps.tmpManager;
     this.conversationArtifactStore = deps.conversationArtifactStore;
@@ -212,6 +226,7 @@ export class ToolCallExecutor {
   }
 
   async run(toolCalls: LlmToolCall[]): Promise<LlmToolResult[]> {
+    this.invokeGuardBatchHook('beginBatch');
     const preparedCalls = this.prepareToolCalls(toolCalls);
     const lastRunBySignature = new Map<string, Promise<unknown>>();
     const lastRunByTable = new Map<string, Promise<unknown>>();
@@ -239,6 +254,7 @@ export class ToolCallExecutor {
     });
 
     const preparedResults = await Promise.all(runs);
+    this.invokeGuardBatchHook('commitBatch');
     const resultsBySourceIndex = new Map<number, LlmToolResult>();
 
     preparedCalls.forEach((prepared, preparedIndex) => {
@@ -547,6 +563,7 @@ export class ToolCallExecutor {
           ? this.repeatGuard.getCachedSuccess(signature)
           : undefined;
       if (inTurnCached) {
+        this.notifyGuardsCacheHit(name);
         return this.reuseCachedCall(
           displayName,
           argsPreview,
@@ -562,6 +579,7 @@ export class ToolCallExecutor {
         argsPreview,
       );
       if (seededPrior) {
+        this.notifyGuardsCacheHit(name);
         return this.reuseCachedCall(
           displayName,
           argsPreview,
@@ -726,8 +744,36 @@ export class ToolCallExecutor {
     );
   }
 
-  private isComputeRunPython(provider: string, rawName: string): boolean {
-    return provider === 'compute' && rawName === 'run_python';
+  private invokeGuardBatchHook(hook: 'beginBatch' | 'commitBatch'): void {
+    for (const guard of this.guards) {
+      guard[hook]?.();
+    }
+  }
+
+  private buildGuardToolRef(
+    name: string,
+    resolvedProvider?: string,
+    resolvedRawName?: string,
+  ): IToolGuardToolRef {
+    const split =
+      resolvedProvider !== undefined && resolvedRawName !== undefined
+        ? { provider: resolvedProvider, rawName: resolvedRawName }
+        : this.resolveToolCall(name);
+    const toolDef = this.mcpTools.find((t) => t.name === name);
+    return {
+      name,
+      rawName: split.rawName,
+      displayName: `${split.provider}.${split.rawName}`,
+      provider: split.provider,
+      toolDef,
+    };
+  }
+
+  private notifyGuardsCacheHit(name: string): void {
+    const toolRef = this.buildGuardToolRef(name);
+    for (const guard of this.guards) {
+      guard.onCacheHit?.(toolRef);
+    }
   }
 
   private async reuseCachedCall(
@@ -750,9 +796,6 @@ export class ToolCallExecutor {
       toolCallId,
       friendlySummary,
     );
-    if (displayName === 'compute.run_python') {
-      this.consecutiveComputeSuccessRuns += 1;
-    }
     return buildCachedRepeatFeedText(displayName, cached.feedText);
   }
 
@@ -809,7 +852,7 @@ export class ToolCallExecutor {
   }
 
   private resolveArtifactTurnId(): string {
-    return this.dto.artifactTurnId || this.dto.messageId || 'turn-default';
+    return resolveTurnArtifactId(this.dto);
   }
 
   private withDefaultTurnId(
@@ -941,6 +984,7 @@ export class ToolCallExecutor {
 
     return this.recordAndFinalizeToolResult({
       name,
+      args,
       displayName,
       status,
       text,
@@ -956,6 +1000,7 @@ export class ToolCallExecutor {
 
   private async recordAndFinalizeToolResult(params: {
     name: string;
+    args: Record<string, unknown>;
     displayName: string;
     status: EStepExecutionStatus;
     text: string;
@@ -977,6 +1022,7 @@ export class ToolCallExecutor {
     );
     const feedText = await this.finalizeToolFeed(
       params.name,
+      params.args,
       params.displayName,
       params.status,
       params.text,
@@ -1027,58 +1073,52 @@ export class ToolCallExecutor {
       );
     }
 
-    if (
-      !this.isComputeRunPython(provider, rawName) ||
-      this.consecutiveComputeSuccessRuns <
-        ORCHESTRATION_CONSTANTS.MAX_CONSECUTIVE_COMPUTE_SUCCESS_RUNS
-    ) {
-      return undefined;
+    const guardContext: IToolGuardContext = {
+      ...this.buildGuardToolRef(name, provider, rawName),
+      args,
+    };
+    for (const guard of this.guards) {
+      const rejection = await guard.beforeExecute?.(guardContext);
+      if (rejection) {
+        this.logger.warn(
+          `tool_call ${displayName} bị chặn — ${rejection.logReason}`,
+        );
+        return this.rejectCall(
+          displayName,
+          argsPreview,
+          toolCallId,
+          friendlySummary,
+          rejection.rejectMessage,
+        );
+      }
     }
-    const otherTools = this.mcpTools
-      .map((t) => t.name)
-      .filter((n) => n !== name);
-    const limitMsg = buildComputeConsecutiveLimitMessage(
-      ORCHESTRATION_CONSTANTS.MAX_CONSECUTIVE_COMPUTE_SUCCESS_RUNS,
-      otherTools,
-    );
-    this.logger.warn(
-      `tool_call ${displayName} bị chặn — đã chạy thành công ${this.consecutiveComputeSuccessRuns} lần liên tiếp`,
-    );
-    return this.rejectCall(
-      displayName,
-      argsPreview,
-      toolCallId,
-      friendlySummary,
-      limitMsg,
-    );
+    return undefined;
   }
 
   private async finalizeToolFeed(
     name: string,
-    displayName: string,
+    args: Record<string, unknown>,
+    _displayName: string,
     status: EStepExecutionStatus,
     formattedText: string,
     rawText: string,
   ): Promise<string> {
-    const computeSucceeded =
-      status === EStepExecutionStatus.SUCCESS &&
-      displayName === 'compute.run_python' &&
-      isComputeSuccessExitZero(rawText);
-
-    if (status === EStepExecutionStatus.ERROR) {
-      if (displayName === 'compute.run_python') {
-        this.consecutiveComputeSuccessRuns = 0;
+    let feed = await this.prepareFeedText(name, formattedText, status);
+    const { provider, rawName } = this.resolveToolCall(name);
+    const toolRef = this.buildGuardToolRef(name, provider, rawName);
+    for (const guard of this.guards) {
+      if (guard.afterOutcome) {
+        const outcomeContext: IToolGuardOutcomeContext = {
+          ...toolRef,
+          args,
+          status,
+          rawText,
+          preparedFeed: feed,
+        };
+        feed = await guard.afterOutcome(outcomeContext);
       }
-    } else {
-      this.consecutiveComputeSuccessRuns = computeSucceeded
-        ? this.consecutiveComputeSuccessRuns + 1
-        : 0;
     }
-
-    const preparedFeed = await this.prepareFeedText(name, formattedText, status);
-    return computeSucceeded
-      ? `${preparedFeed}${buildComputeSuccessNextStepNote()}`
-      : preparedFeed;
+    return feed;
   }
 
   // Định dạng thông báo lỗi tool kèm gợi ý tự sửa lỗi hoặc lệnh dừng khẩn cấp (Fail-Fast)

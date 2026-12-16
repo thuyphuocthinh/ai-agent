@@ -1,6 +1,7 @@
 import { ATTACHMENT_CONSTANTS } from '@agent/core/constants';
 import type { IArtifactTmpManager } from '../../../contracts/storage/artifact-tmp.interface';
 import type { IStorageService } from '../../../contracts/storage/storage.interface';
+import type { ITabularProfiler } from '../../../contracts/storage/tabular-profiler.interface';
 import * as ssrfReader from '../../../infrastructure/tools/openapi/ssrf-safe-http-reader.util';
 import { TurnArtifactStagingService } from './turn-artifact-staging.service';
 
@@ -136,5 +137,77 @@ describe('TurnArtifactStagingService', () => {
     expect(maxObservedConcurrency).toBeLessThanOrEqual(2);
     expect(storageService.getFile).toHaveBeenCalledWith('attachments/file-0.csv');
     expect(storageService.getFile).toHaveBeenCalledWith('attachments/file-5.csv');
+  });
+
+  it('writes omittedFileCount warning to manifest and prompt block when exceeding 10 files', async () => {
+    storageService.getFile.mockResolvedValue({
+      buffer: Buffer.from('id,val\n1,ok\n'),
+      contentType: 'text/csv',
+    });
+
+    const twelveRefs = Array.from({ length: 12 }, (_, idx) => ({
+      url: `http://localhost:3000/api/storage/local/attachments/f-${idx}.csv`,
+      name: `f-${idx}.csv`,
+    }));
+
+    const promptBlock = await service.stageAndBuildPromptBlock(
+      'turn-overflow-1',
+      twelveRefs,
+    );
+
+    expect(promptBlock).toContain('Warning: Đã bỏ qua 2 file vượt giới hạn 10 file/lượt.');
+    expect(tmpManager.saveJsonToFile).toHaveBeenCalledWith(
+      'turn-overflow-1',
+      ATTACHMENT_CONSTANTS.MANIFEST_FILENAME,
+      expect.objectContaining({
+        totalFiles: 10,
+        omittedFileCount: 2,
+      }),
+    );
+  });
+
+  it('uses ITabularProfiler for tabular files, skips non-tabular files, and falls back to TS profiler on null', async () => {
+    const mockProfiler: jest.Mocked<ITabularProfiler> = {
+      profileFile: jest
+        .fn()
+        .mockResolvedValueOnce({
+          format: 'xls',
+          sheetNames: ['Ledger'],
+          columns: ['code', 'total'],
+          rowCount: 42,
+          sampleRows: [['A01', '9000']],
+        })
+        .mockResolvedValueOnce(null),
+    };
+    const stagedService = new TurnArtifactStagingService(
+      tmpManager,
+      storageService,
+      mockProfiler,
+    );
+    storageService.getFile
+      .mockResolvedValueOnce({
+        buffer: Buffer.from('fake-xls-binary'),
+        contentType: 'application/vnd.ms-excel',
+      })
+      .mockResolvedValueOnce({
+        buffer: Buffer.from('colA,colB\n1,2\n'),
+        contentType: 'text/csv',
+      })
+      .mockResolvedValueOnce({
+        buffer: Buffer.from([0x89, 0x50, 0x4e, 0x47]),
+        contentType: 'image/png',
+      });
+
+    const staged = await stagedService.stageFilesForTurn('turn-sidecar-1', [
+      { url: 'http://localhost:3000/api/storage/local/attachments/old.xls', name: 'old.xls' },
+      { url: 'http://localhost:3000/api/storage/local/attachments/fallback.csv', name: 'fallback.csv' },
+      { url: 'http://localhost:3000/api/storage/local/attachments/photo.png', name: 'photo.png' },
+    ]);
+
+    expect(mockProfiler.profileFile).toHaveBeenCalledTimes(2);
+    expect(staged[0].schema?.format).toBe('xls');
+    expect(staged[0].schema?.columns).toEqual(['code', 'total']);
+    expect(staged[1].schema?.columns).toEqual(['colA', 'colB']);
+    expect(staged[2].schema).toBeUndefined();
   });
 });

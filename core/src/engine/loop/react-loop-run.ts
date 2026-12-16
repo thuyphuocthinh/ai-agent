@@ -28,6 +28,7 @@ import { ToolRepeatGuard } from './guards/tool-repeat-guard';
 import { ResponseCriticGate } from './guards/response-critic.gate';
 import { InsertAccumulator } from './guards/insert-accumulator';
 import { ToolRiskGate } from './guards/tool-risk-gate';
+import { createDefaultToolGuards } from './guards/default-tool-guards.factory';
 import { ToolCallExecutor } from './tool-call-executor';
 import {
   buildCascadeHandoverPrompt,
@@ -127,6 +128,11 @@ export class ReactLoopRun {
         repeatGuard: options.repeatGuard ?? new ToolRepeatGuard(),
         insertAccumulator,
         riskGate,
+        guards: createDefaultToolGuards({
+          dto: options.dto,
+          mcpTools: options.mcpTools,
+          tmpManager: deps.tmpManager,
+        }),
         actionAudit: deps.actionAudit,
         tmpManager: deps.tmpManager,
         conversationArtifactStore: deps.conversationArtifactStore,

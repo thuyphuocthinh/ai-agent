@@ -136,6 +136,7 @@ export class TurnResolverService {
         data: turnData,
         replyMessageId,
         prompt,
+        userPrompt: rawPrompt,
         agents,
         history,
         ...(contextSummary ? { contextSummary } : {}),

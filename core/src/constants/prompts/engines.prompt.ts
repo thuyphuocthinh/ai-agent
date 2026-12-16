@@ -42,12 +42,30 @@ export const LLM_ELICITATION_RESUME_INSTRUCTIONS = [
   '3. Mọi thao tác ghi/gửi dữ liệu vẫn tuân thủ bước xác nhận an toàn của hệ thống.',
 ] as const;
 
-export const CODEACT_PTC_READONLY_GUIDANCE = [
-  '[CODEACT READ-ONLY PROXY & MULTI-FILE ETL]:',
-  '- Khi cần kéo/đối soát nhiều nguồn chỉ đọc (Drive folder, file đính kèm Gmail, nhiều tab Google Sheets, SQL DB) hoặc gộp 2–10 file từ `/tmp/artifacts/{turnId}/`: ưu tiên gọi 1 lần `compute.run_python` với `enableIpc=true`, `turnId` và `from sandbox_tools import drive_list_files, drive_download_to_turn, gmail_list_emails, gmail_download_attachment_to_turn, sheets_get_structure, sheets_read_range, sql_read_query`.',
-  '- Dùng `/tmp/artifacts/{turnId}/manifest.json` (nếu có) để nắm ngay tên sheet, tên cột và dòng mẫu trước khi viết script chuẩn hóa.',
+export const ETL_DUCKDB_CAPABILITY_GUIDANCE = [
+  '[ETL DUCKDB SQL — DÙNG CHO JOIN, ĐỐI SOÁT KHÓA, LỌC & AGGREGATION]:',
+  '- Khi `[ATTACHED_FILES]` đã có `SqlTables`, `Columns` và `SampleRows`: KHÔNG gọi thừa `SHOW TABLES` hay `run_python` chỉ để đọc lại `manifest.json`.',
+  '- Chọn ngay `etl.etl_query` / `etl.etl_transform` (tối đa 1–2 lần) khi tác vụ là **JOIN đa bảng theo khóa, đối soát chênh lệch, lọc điều kiện SQL, hoặc `GROUP BY` tổng hợp** trên `.csv`/`.tsv`/`.xlsx`/`.xls`/`.json` (SELECT thẳng từ `SqlTables`, KHÔNG dùng `read_csv_auto`). `etl.etl_transform` đã tự trả `rowCount`, `errorRowCount`, `sampleTransformed`, `errorBreakdownBySource`, `sampleErrors` trong `stdout`.',
+  '- KHÔNG cố ép SQL nếu phải gộp nhiều file khác hẳn schema kèm chuẩn hóa regex ngày/tiền/tên tiếng Việt đa định dạng — trường hợp đó dùng `compute.run_python` ngay từ bước 1.',
+].join('\n');
+
+export const COMPUTE_PYTHON_CAPABILITY_GUIDANCE = [
+  '[PYTHON SANDBOX — DÙNG CHO CHUẨN HÓA ĐA SCHEMA, REGEX & IPC]:',
+  '- Chọn ngay `compute.run_python` (gói gọn trong **tối đa 1–2 lần**: tối đa 1 lần inspect nhanh cấu trúc/giá trị bẩn của CẢ mọi file cùng lúc nếu thật cần, và lần cuối viết script hoàn chỉnh xuất `/tmp/artifacts/{turnId}/transformed_matrix.json` + `/tmp/artifacts/{turnId}/error_rows.csv` kèm `print()` thẳng bảng tóm tắt số liệu ra `stdout`). TUYỆT ĐỐI KHÔNG gọi 3–4 lần `run_python` rời rạc chỉ để `print` xem từng file một.',
+  '- Dùng `compute.run_python` với `enableIpc=true`, `turnId` khi cần kéo nhiều nguồn chỉ đọc (`from sandbox_tools import drive_list_files, drive_download_to_turn, gmail_list_emails, gmail_download_attachment_to_turn, sheets_get_structure, sheets_read_range, sql_read_query`).',
+].join('\n');
+
+export const ARTIFACT_OUTPUT_CONTRACT_GUIDANCE = [
+  '[QUY ƯỚC ARTIFACT ĐẦU RA]:',
+  '- Dùng `/tmp/artifacts/{turnId}/manifest.json` (nếu có) để nắm ngay tên sheet, tên cột, `SqlTables` và dòng mẫu trước khi truy vấn/xử lý.',
   '- Xuất 1 file kết quả chuẩn (`/tmp/artifacts/{turnId}/transformed_matrix.json`) và tách riêng mọi dòng không hợp lệ ra `/tmp/artifacts/{turnId}/error_rows.csv` (bắt buộc kèm cột `source_file` ghi tên file/nguồn gốc). Mọi thao tác ghi vẫn phải thực thi bên ngoài sandbox để đi qua bước duyệt HITL.',
 ].join('\n');
+
+export const CODEACT_PTC_READONLY_GUIDANCE = [
+  ETL_DUCKDB_CAPABILITY_GUIDANCE,
+  COMPUTE_PYTHON_CAPABILITY_GUIDANCE,
+  ARTIFACT_OUTPUT_CONTRACT_GUIDANCE,
+].join('\n\n');
 
 export const HITL_ARTIFACTS_HEADER =
   '[TỆP WORKSPACE CÒN HIỆU LỰC SAU KHI DUYỆT (dùng đúng turnId này)]:';

@@ -2,19 +2,28 @@ import { Module } from '@nestjs/common';
 import { ArtifactTmpManagerService } from './artifact-tmp-manager.service';
 import { ARTIFACT_TMP_MANAGER } from '../../contracts/storage/artifact-tmp.interface';
 import { STORAGE_SERVICE } from '../../contracts/storage/storage.interface';
+import { TABULAR_PROFILER } from '../../contracts/storage/tabular-profiler.interface';
+import { HttpInfrastructureModule } from '../http/http-infrastructure.module';
 import { S3StorageService } from './s3-storage.service';
 import { LocalStorageService } from './local-storage.service';
 import { DiskStorageService } from './disk-storage.service';
+import { RustTabularProfilerAdapter } from './rust-tabular-profiler.adapter';
 
 @Module({
+  imports: [HttpInfrastructureModule],
   providers: [
     ArtifactTmpManagerService,
     S3StorageService,
     LocalStorageService,
     DiskStorageService,
+    RustTabularProfilerAdapter,
     {
       provide: ARTIFACT_TMP_MANAGER,
       useExisting: ArtifactTmpManagerService,
+    },
+    {
+      provide: TABULAR_PROFILER,
+      useExisting: RustTabularProfilerAdapter,
     },
     {
       provide: STORAGE_SERVICE,
@@ -34,6 +43,7 @@ import { DiskStorageService } from './disk-storage.service';
   exports: [
     ArtifactTmpManagerService,
     ARTIFACT_TMP_MANAGER,
+    TABULAR_PROFILER,
     STORAGE_SERVICE,
     LocalStorageService,
     DiskStorageService,

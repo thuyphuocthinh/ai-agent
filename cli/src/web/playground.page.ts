@@ -2047,7 +2047,10 @@ export const PLAYGROUND_HTML = /* html */ `<!doctype html>
   function recalcProgress(bubble, stageHint) {
     var agentKeys = Object.keys(bubble.agents);
     var total = agentKeys.length;
-    if (total === 0) return;
+    if (total === 0) {
+      updateSingleAgentProgress(bubble);
+      return;
+    }
     var completed = 0;
     agentKeys.forEach(function (k) {
       var a = bubble.agents[k];
@@ -2061,6 +2064,31 @@ export const PLAYGROUND_HTML = /* html */ `<!doctype html>
       var pct = 20 + Math.round((completed / total) * 65);
       setProgress(bubble, pct, 'Đang thực thi các Agent song song...', completed + '/' + total + ' hoàn tất');
     }
+  }
+
+  function updateSingleAgentProgress(bubble) {
+    if (Object.keys(bubble.agents).length > 0) return;
+    if (!bubble.singleAgentActive && !bubble.toolTotal) return;
+    if (bubble.toolTotal === 0) {
+      setProgress(
+        bubble,
+        25,
+        'Multi-Provider Single Agent đang phân tích và chọn công cụ...',
+        'Single Agent',
+      );
+      return;
+    }
+    var pct = Math.min(85, 25 + bubble.toolCompleted * 10);
+    var desc = 'Multi-Provider Single Agent đang xử lý bước tiếp theo...';
+    if (bubble.toolCompleted < bubble.toolTotal) {
+      desc = 'Multi-Provider Single Agent đang chạy công cụ...';
+    }
+    setProgress(
+      bubble,
+      pct,
+      desc,
+      bubble.toolCompleted + '/' + bubble.toolTotal + ' công cụ',
+    );
   }
 
   var SUPERVISOR_ICON_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9.5 2A2.5 2.5 0 0 1 12 4.5v15a2.5 2.5 0 0 1-4.96.44 2.5 2.5 0 0 1-2.96-3.08 3 3 0 0 1-.34-5.58 2.5 2.5 0 0 1 1.32-4.24 2.5 2.5 0 0 1 4.44-2.04z"/><path d="M14.5 2A2.5 2.5 0 0 0 12 4.5v15a2.5 2.5 0 0 0 4.96.44 2.5 2.5 0 0 0 2.96-3.08 3 3 0 0 0 .34-5.58 2.5 2.5 0 0 0-1.32-4.24 2.5 2.5 0 0 0-4.44-2.04z"/></svg>';
@@ -2124,6 +2152,9 @@ export const PLAYGROUND_HTML = /* html */ `<!doctype html>
     var b = {
       box: box,
       isWorkflow: isWorkflow,
+      singleAgentActive: false,
+      toolTotal: 0,
+      toolCompleted: 0,
       texts: {},
       tools: {},
       reply: null,
@@ -2251,6 +2282,7 @@ export const PLAYGROUND_HTML = /* html */ `<!doctype html>
       bubble.step.appendChild(bubble.stepBody);
       bubble.box.appendChild(bubble.step);
       bubble.singleAgentStatusTag = statusTag;
+      bubble.singleAgentActive = true;
 
       if (bubble.supervisor && !bubble.supervisor.done) {
         bubble.supervisor.done = true;
@@ -2258,6 +2290,7 @@ export const PLAYGROUND_HTML = /* html */ `<!doctype html>
         bubble.supervisor.status.classList.add('done');
         bubble.supervisor.goal.textContent = 'Đã định tuyến trực tiếp vào Multi-Provider Single Agent (bỏ qua 4 bước Supervisor)';
       }
+      updateSingleAgentProgress(bubble);
     }
     return bubble.stepBody || bubble.box;
   }
@@ -2311,6 +2344,10 @@ export const PLAYGROUND_HTML = /* html */ `<!doctype html>
         a.statusTag.classList.add('done');
       }
     });
+    if (!bubble.hasApproval && bubble.singleAgentStatusTag) {
+      bubble.singleAgentStatusTag.textContent = 'Hoàn thành';
+      bubble.singleAgentStatusTag.classList.add('done');
+    }
     if (bubble.hasApproval) {
       if (progressWrap) progressWrap.style.display = 'none';
       if (bubble.replyEl && bubble.replyEl.parentNode) {
@@ -2389,10 +2426,16 @@ export const PLAYGROUND_HTML = /* html */ `<!doctype html>
       case CHUNK_TYPES.DATA_STATUS:
         if (chunk.data && chunk.data.label) {
           if (chunk.data.kind === STEP_KINDS.PLANNING || chunk.id === STEP_KINDS.PLANNING) {
-            if (bubble.supervisor && !bubble.supervisor.done) {
-              bubble.supervisor.goal.textContent = chunk.data.label;
+            var isSupervisorStillPlanning =
+              !bubble.singleAgentActive && !(bubble.supervisor && bubble.supervisor.done);
+            if (isSupervisorStillPlanning) {
+              if (bubble.supervisor) {
+                bubble.supervisor.goal.textContent = chunk.data.label;
+              }
+              setProgress(bubble, 15, chunk.data.label, 'Lập kế hoạch');
+            } else if (bubble.singleAgentActive) {
+              updateSingleAgentProgress(bubble);
             }
-            setProgress(bubble, 15, chunk.data.label, 'Lập kế hoạch');
           } else if (chunk.data.kind === STEP_KINDS.SYNTHESIZE || chunk.id === STEP_KINDS.SYNTHESIZE) {
             if (bubble.supervisor) {
               bubble.supervisor.status.textContent = 'Đang tổng hợp';
@@ -2524,6 +2567,8 @@ export const PLAYGROUND_HTML = /* html */ `<!doctype html>
         var host = stepHost(bubble, toolStreamKey);
         host.appendChild(d);
         bubble.tools[chunk.toolCallId] = { details: d, pre: outPre };
+        bubble.toolTotal += 1;
+        updateSingleAgentProgress(bubble);
         break;
       }
 
@@ -2532,6 +2577,11 @@ export const PLAYGROUND_HTML = /* html */ `<!doctype html>
         if (t) {
           t.pre.textContent = pretty(chunk.output && chunk.output.preview !== undefined ? chunk.output.preview : chunk.output);
           t.details.classList.add('done');
+          if (!t.counted) {
+            t.counted = true;
+            bubble.toolCompleted += 1;
+            updateSingleAgentProgress(bubble);
+          }
         }
         break;
       }
@@ -2542,6 +2592,11 @@ export const PLAYGROUND_HTML = /* html */ `<!doctype html>
           te.pre.textContent = chunk.errorText;
           te.details.classList.add('error');
           te.details.open = true;
+          if (!te.counted) {
+            te.counted = true;
+            bubble.toolCompleted += 1;
+            updateSingleAgentProgress(bubble);
+          }
         }
         break;
       }

@@ -1,4 +1,5 @@
 import { execFile } from 'child_process';
+import { randomUUID } from 'crypto';
 import { promisify } from 'util';
 import * as path from 'path';
 import * as fs from 'fs';
@@ -41,7 +42,7 @@ export class DockerPythonSandboxRunner {
     turnId: string = 'turn-default',
   ): Promise<DockerSandboxResult> {
     const turnHostDir = this.tmpManager.getTurnDir(turnId);
-    const scriptFilename = 'run_transform.py';
+    const scriptFilename = `run_transform_${randomUUID().slice(0, 8)}.py`;
     const scriptHostPath = path.join(turnHostDir, scriptFilename);
 
     // Ghi mã nguồn script ra file tạm trên máy host
@@ -100,6 +101,8 @@ export class DockerPythonSandboxRunner {
         stderr: execError.stderr ?? '',
         error: errorMessage,
       };
+    } finally {
+      await fs.promises.rm(scriptHostPath, { force: true }).catch(() => undefined);
     }
   }
 }

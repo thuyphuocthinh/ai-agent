@@ -2382,6 +2382,7 @@ describe('TurnResolverService (Plan-and-Execute, xem accuracy.md)', () => {
       expect(mockEngine.execute).toHaveBeenCalledWith(
         expect.objectContaining({
           prompt: expect.stringContaining('[ATTACHED_FILES]\nturnId=reply-staged-1'),
+          userPrompt: 'Tổng hợp file đính kèm',
         }),
       );
     });

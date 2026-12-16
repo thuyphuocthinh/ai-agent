@@ -1,5 +1,6 @@
 import { createMockComputeProvider } from './mock-compute.provider';
 import { DockerPythonSandboxRunner } from './docker-python-sandbox.runner';
+import { isComputeSuccessExitZero } from '../../../engine/loop/utils/tool-execution.util';
 
 describe('createMockComputeProvider', () => {
   it('định nghĩa tool run_python và run_bash với authType là SYSTEM', () => {
@@ -51,6 +52,9 @@ describe('createMockComputeProvider', () => {
       getTurnDir: jest.fn().mockReturnValue('/tmp/turn-1'),
       saveJsonToFile: jest.fn(),
       readJsonFromFile: jest.fn(),
+      pinTurnDir: jest.fn(),
+      cleanTurnDirIfUnpinned: jest.fn(),
+      listTurnFiles: jest.fn().mockResolvedValue([]),
       cleanTurnDir: jest.fn(),
       cleanExpiredDirs: jest.fn(),
     };
@@ -88,5 +92,21 @@ describe('createMockComputeProvider', () => {
     const result = await provider.call('run_bash', { command: 'ls -la' });
     expect(result.isError).toBe(false);
     expect(result.content?.[0]?.text).toContain('Bash Sandbox Output');
+  });
+
+  it('trả JSON { exitCode, stdout, stderr, timedOut } tương thích isComputeSuccessExitZero', async () => {
+    const okRunner = {
+      runPython: jest.fn().mockResolvedValue({ success: true, stdout: 'OK', stderr: '' }),
+    } as unknown as DockerPythonSandboxRunner;
+    const okRes = await createMockComputeProvider(okRunner).call('run_python', { code: 'print(1)' });
+    const okText = okRes.content?.[0]?.text ?? '';
+    expect(isComputeSuccessExitZero(okText)).toBe(true);
+
+    const errRunner = {
+      runPython: jest.fn().mockResolvedValue({ success: false, stdout: '', stderr: 'Boom' }),
+    } as unknown as DockerPythonSandboxRunner;
+    const errRes = await createMockComputeProvider(errRunner).call('run_python', { code: 'bad()' });
+    const errText = errRes.content?.[0]?.text ?? '';
+    expect(isComputeSuccessExitZero(errText)).toBe(false);
   });
 });

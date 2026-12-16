@@ -38,22 +38,31 @@ describe('DockerPythonSandboxRunner', () => {
   });
 
   it('writes python code to script file and executes Docker with full isolation arguments', async () => {
-    const mockExecFn = jest.fn().mockResolvedValue({
-      stdout: 'Transformed 100 rows\n',
-      stderr: '',
+    let observedScriptContent = '';
+    let observedScriptPathArg = '';
+    const turnId = 'turn-test-123';
+    const mockExecFn = jest.fn().mockImplementation(async (_file, args: readonly string[]) => {
+      const scriptContainerArg = args[args.length - 1];
+      observedScriptPathArg = scriptContainerArg;
+      const hostScriptPath = path.join(testBaseDir, turnId, path.basename(scriptContainerArg));
+      observedScriptContent = await fs.promises.readFile(hostScriptPath, 'utf8');
+      return {
+        stdout: 'Transformed 100 rows\n',
+        stderr: '',
+      };
     });
 
     const runner = new DockerPythonSandboxRunner(mockTmpManager, mockExecFn);
     const pythonCode = 'print("Hello Docker")';
-    const turnId = 'turn-test-123';
 
     const result = await runner.runPython(pythonCode, turnId);
 
-    // 1. Kiểm tra file script được ghi đúng thư mục turn
-    const scriptPath = path.join(testBaseDir, turnId, 'run_transform.py');
-    expect(fs.existsSync(scriptPath)).toBe(true);
-    const writtenCode = await fs.promises.readFile(scriptPath, 'utf8');
-    expect(writtenCode).toBe(pythonCode);
+    expect(observedScriptContent).toBe(pythonCode);
+    expect(observedScriptPathArg).toMatch(
+      new RegExp(`^/tmp/artifacts/${turnId}/run_transform_[0-9a-f]{8}\\.py$`),
+    );
+    const remaining = await fs.promises.readdir(path.join(testBaseDir, turnId));
+    expect(remaining).toEqual([]);
 
     // 2. Kiểm tra tham số docker bảo mật
     expect(mockExecFn).toHaveBeenCalledWith(
@@ -76,7 +85,7 @@ describe('DockerPythonSandboxRunner', () => {
         '512m',
         'python:3.11-slim',
         'python',
-        `/tmp/artifacts/${turnId}/run_transform.py`,
+        observedScriptPathArg,
       ]),
       { timeout: 30_000 },
     );
@@ -112,5 +121,23 @@ describe('DockerPythonSandboxRunner', () => {
 
     expect(result.success).toBe(false);
     expect(result.error).toContain('ENOENT');
+  });
+
+  it('assigns distinct script filenames when concurrent runPython calls share the same turnId', async () => {
+    const seenArgs: string[] = [];
+    const mockExecFn = jest.fn().mockImplementation(async (_file, args: readonly string[]) => {
+      seenArgs.push(args[args.length - 1]);
+      await new Promise((r) => setTimeout(r, 10));
+      return { stdout: 'ok', stderr: '' };
+    });
+
+    const runner = new DockerPythonSandboxRunner(mockTmpManager, mockExecFn);
+    await Promise.all([
+      runner.runPython('print(1)', 'turn-race'),
+      runner.runPython('print(2)', 'turn-race'),
+    ]);
+
+    expect(seenArgs).toHaveLength(2);
+    expect(seenArgs[0]).not.toBe(seenArgs[1]);
   });
 });

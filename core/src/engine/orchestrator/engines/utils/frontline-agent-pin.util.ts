@@ -1,17 +1,99 @@
-import { SYSTEM_MCP_PROVIDERS } from '@agent/core/constants';
+import { CAPABILITY_PROFILES } from '@agent/core/constants';
 import type { AvailableAgentDto } from '../../../../contracts/dtos/supervisor.dto';
+import type { ICapabilityProfile } from '../../../../contracts/engine/tool-execution-guard.interface';
 
-const DATA_COMPUTE_INTENT_PATTERN =
-  /\b(python|csv|tsv|xlsx|xls|sheet|etl|pandas|clean|normalize|transform|chunk|script|biểu đồ|thống kê|chuẩn hóa|dữ liệu|bảng tính)\b/i;
+export function shouldPinCapabilityProfile(
+  profile: ICapabilityProfile,
+  prompt: string,
+  hasAttachedFiles: boolean,
+): boolean {
+  if (hasAttachedFiles && profile.pinOnAttachedFiles) {
+    return true;
+  }
+  return profile.explicitIntentPattern.test(prompt);
+}
 
 export function shouldPinComputeProvider(
   prompt: string,
   hasAttachedFiles: boolean,
+  profiles: readonly ICapabilityProfile[] = CAPABILITY_PROFILES,
 ): boolean {
-  if (hasAttachedFiles) {
-    return true;
+  return profiles.some((profile) =>
+    shouldPinCapabilityProfile(profile, prompt, hasAttachedFiles),
+  );
+}
+
+function resolveGroupExcludedProviders(
+  groupProfiles: readonly ICapabilityProfile[],
+  connectedProviders: ReadonlySet<string>,
+  prompt: string,
+): Set<string> {
+  const excluded = new Set<string>();
+  const connectedInGroup = groupProfiles.filter((p) =>
+    connectedProviders.has(p.provider),
+  );
+  if (connectedInGroup.length <= 1) {
+    return excluded;
   }
-  return DATA_COMPUTE_INTENT_PATTERN.test(prompt);
+
+  const preferred = connectedInGroup.filter((p) =>
+    Boolean(p.preferWhenPattern?.test(prompt)),
+  );
+  if (preferred.length > 0) {
+    const anyYielded = preferred.some((p) =>
+      Boolean(p.yieldWhenPattern?.test(prompt)),
+    );
+    const kept = new Set(preferred.map((p) => p.provider));
+    for (const candidate of connectedInGroup) {
+      if (anyYielded && candidate.isGroupFallback) {
+        kept.add(candidate.provider);
+      }
+      if (!kept.has(candidate.provider)) {
+        excluded.add(candidate.provider);
+      }
+    }
+    return excluded;
+  }
+
+  const fallbacks = connectedInGroup.filter((p) => p.isGroupFallback);
+  if (fallbacks.length === 0) {
+    return excluded;
+  }
+  const fallbackSet = new Set(fallbacks.map((p) => p.provider));
+  for (const candidate of connectedInGroup) {
+    if (!fallbackSet.has(candidate.provider)) {
+      excluded.add(candidate.provider);
+    }
+  }
+  return excluded;
+}
+
+function collectExcludedProviders(
+  activeProfiles: readonly ICapabilityProfile[],
+  allProfiles: readonly ICapabilityProfile[],
+  connectedProviders: ReadonlySet<string>,
+  prompt: string,
+): Set<string> {
+  const excluded = new Set<string>();
+  const activeGroups = new Set(
+    activeProfiles
+      .map((p) => p.conflictGroup)
+      .filter((g): g is string => Boolean(g)),
+  );
+  for (const groupName of activeGroups) {
+    const groupMembers = allProfiles.filter(
+      (p) => p.conflictGroup === groupName,
+    );
+    const groupExcluded = resolveGroupExcludedProviders(
+      groupMembers,
+      connectedProviders,
+      prompt,
+    );
+    for (const provider of groupExcluded) {
+      excluded.add(provider);
+    }
+  }
+  return excluded;
 }
 
 export function preserveRequiredFrontlineAgents(
@@ -19,19 +101,39 @@ export function preserveRequiredFrontlineAgents(
   connectedAgents: AvailableAgentDto[],
   prompt: string,
   hasAttachedFiles: boolean,
+  profiles: readonly ICapabilityProfile[] = CAPABILITY_PROFILES,
 ): AvailableAgentDto[] {
-  if (!shouldPinComputeProvider(prompt, hasAttachedFiles)) {
+  const connectedProviders = new Set(connectedAgents.map((a) => a.provider));
+  const activeProfiles = profiles.filter(
+    (p) =>
+      connectedProviders.has(p.provider) &&
+      shouldPinCapabilityProfile(p, prompt, hasAttachedFiles),
+  );
+  if (activeProfiles.length === 0) {
     return selected;
   }
-  const systemProviderSet: ReadonlySet<string> = new Set(SYSTEM_MCP_PROVIDERS);
-  const selectedProviders = new Set(selected.map((agent) => agent.provider));
-  const missingSystemAgents = connectedAgents.filter(
+
+  const excluded = collectExcludedProviders(
+    activeProfiles,
+    profiles,
+    connectedProviders,
+    prompt,
+  );
+  const filtered = selected.filter((a) => !excluded.has(a.provider));
+  const selectedProviders = new Set(filtered.map((a) => a.provider));
+  const requiredProviders = new Set(
+    activeProfiles
+      .map((p) => p.provider)
+      .filter((provider) => !excluded.has(provider)),
+  );
+
+  const missingRequired = connectedAgents.filter(
     (agent) =>
-      systemProviderSet.has(agent.provider) &&
+      requiredProviders.has(agent.provider) &&
       !selectedProviders.has(agent.provider),
   );
-  if (missingSystemAgents.length === 0) {
-    return selected;
+  if (missingRequired.length === 0) {
+    return filtered;
   }
-  return [...selected, ...missingSystemAgents];
+  return [...filtered, ...missingRequired];
 }

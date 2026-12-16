@@ -1,8 +1,10 @@
 import { Logger } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import {
-  CODEACT_PTC_READONLY_GUIDANCE,
+  ARTIFACT_OUTPUT_CONTRACT_GUIDANCE,
+  COMPUTE_PYTHON_CAPABILITY_GUIDANCE,
   CONVERSATION_SUMMARY_SECTION_HEADER,
+  ETL_DUCKDB_CAPABILITY_GUIDANCE,
   HISTORY_SEARCH_TOOL_NAME,
   ORCHESTRATION_CONSTANTS,
   ORCHESTRATION_SELF_CHECK_PROMPT,
@@ -2375,7 +2377,7 @@ describe('ReactLoopService', () => {
       );
     });
 
-    it('injects CODEACT_PTC_READONLY_GUIDANCE into systemInstruction when run_python tool is present', async () => {
+    it('injects COMPUTE_PYTHON_CAPABILITY_GUIDANCE and ARTIFACT_OUTPUT_CONTRACT_GUIDANCE when only run_python is present', async () => {
       mockMcpClient.getTools.mockResolvedValue([
         { name: 'run_python', description: 'Run Python', inputSchema: {} },
       ]);
@@ -2392,7 +2394,62 @@ describe('ReactLoopService', () => {
       const startChatCall = mockStrategy.startChat.mock.calls[0][0] as {
         systemInstruction: string;
       };
-      expect(startChatCall.systemInstruction).toContain(CODEACT_PTC_READONLY_GUIDANCE);
+      expect(startChatCall.systemInstruction).toContain(COMPUTE_PYTHON_CAPABILITY_GUIDANCE);
+      expect(startChatCall.systemInstruction).toContain(ARTIFACT_OUTPUT_CONTRACT_GUIDANCE);
+      expect(startChatCall.systemInstruction).not.toContain(ETL_DUCKDB_CAPABILITY_GUIDANCE);
+    });
+
+    it('injects ETL_DUCKDB_CAPABILITY_GUIDANCE without Python block when only etl tools are present', async () => {
+      mockMcpClient.getTools.mockResolvedValue([
+        { name: 'etl_query', description: 'Query DuckDB', inputSchema: {} },
+        { name: 'etl_transform', description: 'Transform DuckDB', inputSchema: {} },
+      ]);
+      mockSession.sendMessage.mockResolvedValueOnce({
+        text: 'Đã ETL xong.',
+        toolCalls: [],
+      });
+
+      await service.run({
+        ...baseDto,
+        provider: 'etl',
+        providers: ['etl'],
+        prompt: 'Lọc error_rows.csv bằng DuckDB',
+      });
+
+      const startChatCall = mockStrategy.startChat.mock.calls[0][0] as {
+        systemInstruction: string;
+      };
+      expect(startChatCall.systemInstruction).toContain(ETL_DUCKDB_CAPABILITY_GUIDANCE);
+      expect(startChatCall.systemInstruction).toContain(ARTIFACT_OUTPUT_CONTRACT_GUIDANCE);
+      expect(startChatCall.systemInstruction).not.toContain(COMPUTE_PYTHON_CAPABILITY_GUIDANCE);
+    });
+
+    it('prioritizes ETL_DUCKDB_CAPABILITY_GUIDANCE before COMPUTE_PYTHON_CAPABILITY_GUIDANCE when both etl and compute are present', async () => {
+      mockMcpClient.getTools.mockResolvedValue([
+        { name: 'compute__run_python', description: 'Run Python', inputSchema: {} },
+        { name: 'etl__etl_query', description: 'Query DuckDB', inputSchema: {} },
+        { name: 'etl__etl_transform', description: 'Transform DuckDB', inputSchema: {} },
+      ]);
+      mockSession.sendMessage.mockResolvedValueOnce({
+        text: 'Đã hoàn tất.',
+        toolCalls: [],
+      });
+
+      await service.run({
+        ...baseDto,
+        provider: 'compute',
+        providers: ['compute', 'etl'],
+        prompt: 'Chuẩn hóa 3 file CSV đính kèm',
+      });
+
+      const startChatCall = mockStrategy.startChat.mock.calls[0][0] as {
+        systemInstruction: string;
+      };
+      const etlIdx = startChatCall.systemInstruction.indexOf(ETL_DUCKDB_CAPABILITY_GUIDANCE);
+      const pyIdx = startChatCall.systemInstruction.indexOf(COMPUTE_PYTHON_CAPABILITY_GUIDANCE);
+      expect(etlIdx).toBeGreaterThan(-1);
+      expect(pyIdx).toBeGreaterThan(etlIdx);
+      expect(startChatCall.systemInstruction).toContain(ARTIFACT_OUTPUT_CONTRACT_GUIDANCE);
     });
   });
 });

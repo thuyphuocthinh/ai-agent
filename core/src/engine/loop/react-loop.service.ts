@@ -7,7 +7,6 @@ import {
   NATIVE_TOOL_PROVIDER,
   USER_INPUT_ELICITATION_TOOL_NAME,
   REACT_USER_INPUT_ELICITATION_GUIDANCE,
-  CODEACT_PTC_READONLY_GUIDANCE,
 } from '@agent/core/constants';
 import {
   RunReactLoopRequestDto,
@@ -55,6 +54,7 @@ import {
   buildResourcesPrompt,
   formatResourceBlock,
 } from './utils/react-loop-prompt.util';
+import { buildCapabilityToolGuidance } from './utils/capability-prompt.util';
 import {
   buildExplicitPlaybookBlock,
   buildSkillPlaybookBlock,
@@ -285,10 +285,9 @@ export class ReactLoopService {
     const elicitationGuidance = hasUserInputTool
       ? REACT_USER_INPUT_ELICITATION_GUIDANCE
       : '';
-    const hasComputeTool = effectiveTools.some(
-      (t) => t.name === 'run_python' || t.name.endsWith('.run_python'),
+    const codeactGuidance = buildCapabilityToolGuidance(
+      effectiveTools.map((t) => t.name),
     );
-    const codeactGuidance = hasComputeTool ? CODEACT_PTC_READONLY_GUIDANCE : '';
     // Đặt phần tĩnh (systemInstruction + skill playbook) ở đầu và phần động (runtimeContext) ở cuối
     // để tối đa tỷ lệ prefix cache hit across turns trên DeepSeek/OpenAI/Gemini.
     const runtimeContextPrompt = buildRuntimeContextPrompt(dto.runtimeContext);

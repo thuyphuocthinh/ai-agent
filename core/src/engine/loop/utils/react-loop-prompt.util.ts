@@ -168,27 +168,6 @@ export function buildCachedRepeatFeedText(
 }
 
 /**
- * Chỉ dẫn gắn sau khi compute.run_python chạy thành công (exitCode=0) để tránh chạy thừa lần 2.
- */
-export function buildComputeSuccessNextStepNote(): string {
-  return '\n[CHỈ DẪN BƯỚC TIẾP]: run_python đã hoàn tất (exitCode=0). Nếu dữ liệu/file output đã tạo xong, hãy chuyển ngay sang bước tiếp theo (như batch_update_values, upload_artifact_file hoặc trả lời người dùng) — KHÔNG gọi lại run_python chỉ để đọc hoặc in lại file vừa xuất.';
-}
-
-/**
- * Thông báo chặn khi compute.run_python bị gọi liên tiếp vượt ngưỡng dù đã thành công trước đó.
- */
-export function buildComputeConsecutiveLimitMessage(
-  maxRuns: number,
-  otherToolNames: readonly string[],
-): string {
-  const nextTools =
-    otherToolNames.length > 0
-      ? `Hãy chuyển sang dùng công cụ tiếp theo (${otherToolNames.join(', ')}) hoặc tổng hợp kết quả trả lời người dùng ngay.`
-      : 'Hãy tổng hợp kết quả hiện có và trả lời ngay cho người dùng.';
-  return `[DỪNG LẶP PYTHON SANDBOX]: Sandbox Python đã thực thi thành công ${maxRuns} lần liên tiếp mà chưa chuyển sang bước tiếp theo. Không chạy thêm run_python nữa. ${nextTools}`;
-}
-
-/**
  * Thông báo chặn khi LLM gọi lại một hành động destructive đã được user phê duyệt & chạy xong trong turn.
  */
 export function buildApprovedActionDuplicateBlockedMessage(

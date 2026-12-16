@@ -14,3 +14,4 @@ pnpm-debug.log*
 data/
 .tmp/
 **/.tmp/
+rust-etl-sidecar/target/

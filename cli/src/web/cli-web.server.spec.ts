@@ -349,6 +349,160 @@ describe('CliWebServer (AC-7)', () => {
       expect(createReadOnlyHitlCard({ steps: [] })).toBeNull();
     });
 
+    it('TC-11: updates progress bar for Single Agent tools and ignores late PLANNING reset', async () => {
+      const html = await (await get('/')).text();
+      const sliceBetween = (start: string, end: string) => {
+        const s = html.indexOf(start);
+        const e = html.indexOf(end, s);
+        if (s < 0 || e <= s) throw new Error(`Missing marker: ${start} -> ${end}`);
+        return html.slice(s, e);
+      };
+
+      const makeProgressDomNode = (tagName: string) => {
+        const classes = new Set<string>();
+        const node: {
+          tagName: string;
+          className: string;
+          textContent: string;
+          innerHTML: string;
+          open: boolean;
+          scrollTop: number;
+          scrollHeight: number;
+          style: Record<string, string>;
+          children: unknown[];
+          classList: {
+            add: (...names: string[]) => void;
+            remove: (...names: string[]) => void;
+            contains: (name: string) => boolean;
+          };
+          appendChild: (child: unknown) => unknown;
+          querySelector: () => null;
+          querySelectorAll: () => unknown[];
+          remove: () => void;
+        } = {
+          tagName,
+          className: '',
+          textContent: '',
+          innerHTML: '',
+          open: false,
+          scrollTop: 0,
+          scrollHeight: 0,
+          style: {},
+          children: [],
+          classList: {
+            add: (...names: string[]) => {
+              names.forEach((n) => classes.add(n));
+            },
+            remove: (...names: string[]) => {
+              names.forEach((n) => classes.delete(n));
+            },
+            contains: (name: string) => classes.has(name),
+          },
+          appendChild: (child: unknown) => {
+            node.children.push(child);
+            return child;
+          },
+          querySelector: () => null,
+          querySelectorAll: () => [],
+          remove: () => undefined,
+        };
+        return node;
+      };
+
+      const log = makeProgressDomNode('div');
+      const progressWrap = makeProgressDomNode('div');
+      const progressPercent = makeProgressDomNode('span');
+      const progressFill = makeProgressDomNode('div');
+      const progressDesc = makeProgressDomNode('span');
+      const progressCount = makeProgressDomNode('span');
+
+      const script = [
+        sliceBetween('var CHUNK_TYPES = {', "var log = document.getElementById('log');"),
+        sliceBetween('var LF = String.fromCharCode(10);', 'function clearStatus(bubble)'),
+        sliceBetween('function clearStatus(bubble)', 'function renderClarification(bubble, data, targetContainer)'),
+        ';({ createBubble, render, CHUNK_TYPES, STEP_KINDS })',
+      ].join('\n');
+
+      const ui = runInNewContext(script, {
+        document: {
+          createElement: makeProgressDomNode,
+          createTextNode: (text: string) => ({ ...makeProgressDomNode('#text'), textContent: text }),
+        },
+        log,
+        workflowSelect: null,
+        progressWrap,
+        progressPercent,
+        progressFill,
+        progressDesc,
+        progressCount,
+        progressTimer: null,
+        setTimeout: () => 1,
+        clearTimeout: () => undefined,
+      }) as {
+        createBubble: () => { singleAgentStatusTag?: { textContent: string } };
+        render: (bubble: unknown, chunk: Record<string, unknown>) => void;
+        CHUNK_TYPES: Record<string, string>;
+        STEP_KINDS: Record<string, string>;
+      };
+
+      const bubble = ui.createBubble();
+      expect(progressPercent.textContent).toBe('15%');
+      expect(progressCount.textContent).toBe('Lập kế hoạch');
+
+      ui.render(bubble, {
+        type: ui.CHUNK_TYPES.TOOL_INPUT,
+        toolCallId: 'tc-1',
+        toolName: 'compute.run_python',
+        input: { code: 'print(1)' },
+      });
+      expect(progressPercent.textContent).toBe('25%');
+      expect(progressDesc.textContent).toBe('Multi-Provider Single Agent đang chạy công cụ...');
+      expect(progressCount.textContent).toBe('0/1 công cụ');
+
+      ui.render(bubble, {
+        type: ui.CHUNK_TYPES.DATA_STATUS,
+        id: ui.STEP_KINDS.PLANNING,
+        data: { kind: ui.STEP_KINDS.PLANNING, label: '🎯 Kỹ năng kích hoạt: csv-merge' },
+      });
+      expect(progressPercent.textContent).toBe('25%');
+      expect(progressCount.textContent).toBe('0/1 công cụ');
+
+      ui.render(bubble, {
+        type: ui.CHUNK_TYPES.TOOL_OUTPUT,
+        toolCallId: 'tc-1',
+        output: { preview: 'ok' },
+      });
+      // Duplicate TOOL_OUTPUT với cùng toolCallId không được đếm lần 2
+      ui.render(bubble, {
+        type: ui.CHUNK_TYPES.TOOL_OUTPUT,
+        toolCallId: 'tc-1',
+        output: { preview: 'ok' },
+      });
+      expect(progressPercent.textContent).toBe('35%');
+      expect(progressCount.textContent).toBe('1/1 công cụ');
+
+      ui.render(bubble, { type: ui.CHUNK_TYPES.FINISH });
+      expect(progressPercent.textContent).toBe('100%');
+      expect(bubble.singleAgentStatusTag?.textContent).toBe('Hoàn thành');
+
+      // Chế độ Multi-Agent không bị ghi đè thành Single Agent progress
+      const multiBubble = ui.createBubble();
+      ui.render(multiBubble, {
+        type: ui.CHUNK_TYPES.DATA_PERSONA,
+        id: 'agent-1',
+        data: { role: 'Compute', goal: 'Xử lý' },
+      });
+      ui.render(multiBubble, {
+        type: ui.CHUNK_TYPES.TOOL_INPUT,
+        toolCallId: 'tc-m1',
+        toolName: 'compute.run_python',
+        input: {},
+        toolMetadata: { streamKey: 'agent-1' },
+      });
+      expect(progressDesc.textContent).toBe('Đang thực thi các Agent song song...');
+      expect(progressCount.textContent).toBe('0/1 hoàn tất');
+    });
+
     it('TC-10 (AC-1, AC-6): executes dynamic delegated provider toggles across Loading/Empty/Success/Error states', async () => {
       const html = await (await get('/')).text();
       const s = html.indexOf("var delegatedProvidersBar = document.getElementById('delegated-providers-bar');");

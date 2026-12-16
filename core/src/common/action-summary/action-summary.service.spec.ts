@@ -71,6 +71,15 @@ describe('ActionSummaryService (Ports & Adapters + Policy Engine)', () => {
       });
       expect(summary).toBe('Thực thi truy vấn cơ sở dữ liệu');
     });
+
+    it('reads args.sql for etl.etl_query SELECT statements', () => {
+      const summary = service.format({
+        provider: 'etl',
+        toolName: 'etl_query',
+        args: { sql: 'SELECT * FROM vendors_raw WHERE amount < 0' },
+      });
+      expect(summary).toBe('Tra cứu dữ liệu từ bảng "vendors_raw"');
+    });
   });
 
   describe('PolicySummaryAdapter (Priority 50)', () => {

@@ -13,6 +13,7 @@ import { ToolCallExecutor } from './tool-call-executor';
 import { ToolRepeatGuard } from './guards/tool-repeat-guard';
 import { InsertAccumulator } from './guards/insert-accumulator';
 import { ToolRiskGate } from './guards/tool-risk-gate';
+import type { IToolExecutionGuard } from '../../contracts/engine/tool-execution-guard.interface';
 import { ApprovalRequiredError } from './errors/approval-required.error';
 import { AuthRequiredError } from './errors/auth-required.error';
 import { RunReactLoopRequestDto } from '../../contracts/dtos/react-loop.dto';
@@ -61,6 +62,8 @@ describe('ToolCallExecutor', () => {
       insertAccumulator?: InsertAccumulator;
       tmpManager?: any;
       conversationArtifactStore?: IConversationArtifactStore;
+      toolToProviderMap?: Map<string, string>;
+      guards?: readonly IToolExecutionGuard[];
     } = {},
   ) {
     const riskGate = {
@@ -77,6 +80,7 @@ describe('ToolCallExecutor', () => {
         mcpTools: options.mcpTools ?? [],
         reactModelId: 'gemini-2.0-flash',
         signal: new AbortController().signal,
+        toolToProviderMap: options.toolToProviderMap,
       },
       {
         mcpClient: mockMcpClient as any,
@@ -86,6 +90,7 @@ describe('ToolCallExecutor', () => {
         repeatGuard: new ToolRepeatGuard(),
         insertAccumulator: options.insertAccumulator ?? new InsertAccumulator(),
         riskGate,
+        guards: options.guards,
         tmpManager: options.tmpManager,
         conversationArtifactStore: options.conversationArtifactStore,
       },
@@ -781,6 +786,226 @@ describe('ToolCallExecutor', () => {
       expect(fixed[0].content).toContain('[CHỈ DẪN BƯỚC TIẾP]');
       expect(mockMcpClient.callTool).toHaveBeenCalledTimes(4);
     });
+
+    it('applies loop guard and next-step guidance uniformly to declarative etl tools while ignoring non-compute tools', async () => {
+      mockMcpClient.callTool.mockResolvedValue({
+        content: [
+          {
+            type: 'text',
+            text: JSON.stringify({
+              exitCode: 0,
+              stdout: 'TRANSFORMED_10_ROWS',
+              stderr: '',
+              timedOut: false,
+            }),
+          },
+        ],
+        isError: false,
+      });
+
+      const { executor } = createExecutor({
+        dto: { ...baseDto, provider: 'etl', providers: ['etl', 'google_sheets'] },
+        mcpTools: [
+          {
+            name: 'etl_transform',
+            description: '',
+            inputSchema: {
+              type: 'object',
+              properties: { turnId: { type: 'string' }, sql: { type: 'string' } },
+            },
+          },
+          {
+            name: 'get_sheet_structure',
+            description: '',
+            inputSchema: {
+              type: 'object',
+              properties: { spreadsheetId: { type: 'string' } },
+            },
+          },
+        ],
+      });
+
+      const first = await executor.run([{ name: 'etl_transform', args: { sql: 'SELECT 1' } }]);
+      expect(first[0].content).toContain('[CHỈ DẪN BƯỚC TIẾP]: etl.etl_transform đã hoàn tất');
+
+      await executor.run([{ name: 'etl_transform', args: { sql: 'SELECT 2' } }]);
+      await executor.run([{ name: 'etl_transform', args: { sql: 'SELECT 3' } }]);
+      await executor.run([{ name: 'etl_transform', args: { sql: 'SELECT 4' } }]);
+
+      const blocked = await executor.run([{ name: 'etl_transform', args: { sql: 'SELECT 5' } }]);
+      expect(blocked[0].content).toContain('[DỪNG LẶP ETL SANDBOX]');
+      expect(blocked[0].content).toContain('etl.etl_transform');
+      expect(executor.getToolCalls()[0].argsPreview).toBe('SELECT 1');
+
+      await executor.run([{ name: 'get_sheet_structure', args: { spreadsheetId: 'sheet-1' } }]);
+      const afterReset = await executor.run([{ name: 'etl_transform', args: { sql: 'SELECT 6' } }]);
+      expect(afterReset[0].content).toContain('[CHỈ DẪN BƯỚC TIẾP]');
+    });
+
+    it('separates loop guard quotas by provider and readOnlyHint mode (compute:exec -> etl:readonly -> etl:exec)', async () => {
+      mockMcpClient.callTool.mockResolvedValue({
+        content: [
+          {
+            type: 'text',
+            text: JSON.stringify({
+              exitCode: 0,
+              stdout: 'OK',
+              stderr: '',
+              timedOut: false,
+            }),
+          },
+        ],
+        isError: false,
+      });
+
+      const toolToProviderMap = new Map<string, string>([
+        ['compute__run_python', 'compute'],
+        ['etl__etl_query', 'etl'],
+        ['etl__etl_transform', 'etl'],
+      ]);
+      const { executor } = createExecutor({
+        dto: { ...baseDto, provider: 'compute', providers: ['compute', 'etl'] },
+        toolToProviderMap,
+        mcpTools: [
+          {
+            name: 'compute__run_python',
+            description: '',
+            inputSchema: { type: 'object', properties: { code: { type: 'string' } } },
+          },
+          {
+            name: 'etl__etl_query',
+            description: '',
+            inputSchema: { type: 'object', properties: { sql: { type: 'string' } } },
+            annotations: { readOnlyHint: true },
+          },
+          {
+            name: 'etl__etl_transform',
+            description: '',
+            inputSchema: { type: 'object', properties: { sql: { type: 'string' } } },
+            annotations: { readOnlyHint: false },
+          },
+        ],
+      });
+
+      for (let i = 1; i <= 4; i++) {
+        await executor.run([{ name: 'compute__run_python', args: { code: `print(${i})` } }]);
+      }
+      const pythonBlocked = await executor.run([
+        { name: 'compute__run_python', args: { code: 'print(5)' } },
+      ]);
+      expect(pythonBlocked[0].content).toContain('[DỪNG LẶP PYTHON SANDBOX]');
+
+      // Switching from exhausted compute:exec to etl:readonly must NOT be blocked
+      for (let i = 1; i <= 5; i++) {
+        const q = await executor.run([{ name: 'etl__etl_query', args: { sql: `SELECT ${i}` } }]);
+        expect(q[0].content).toContain('[CHỈ DẪN BƯỚC TIẾP]: etl.etl_query');
+      }
+
+      // Switching from etl:readonly to etl:exec executes cleanly and resets prior quotas
+      const transformRes = await executor.run([
+        { name: 'etl__etl_transform', args: { sql: 'SELECT 100' } },
+      ]);
+      expect(transformRes[0].content).toContain('[CHỈ DẪN BƯỚC TIẾP]: etl.etl_transform');
+      expect(mockMcpClient.callTool).toHaveBeenCalledTimes(10);
+
+      // Total system compute+etl calls in turn reached MAX_SYSTEM_COMPUTE_CALLS_PER_TURN (10) -> blocked
+      const capBlocked = await executor.run([
+        { name: 'etl__etl_query', args: { sql: 'SELECT 999' } },
+      ]);
+      expect(capBlocked[0].content).toContain('[DỪNG LẶP ETL SANDBOX]');
+    });
+
+    it('resets etl:readonly consecutive quota once etl:exec succeeds cleanly', async () => {
+      mockMcpClient.callTool.mockResolvedValue({
+        content: [
+          {
+            type: 'text',
+            text: JSON.stringify({ exitCode: 0, stdout: 'OK', stderr: '', timedOut: false }),
+          },
+        ],
+        isError: false,
+      });
+
+      const toolToProviderMap = new Map<string, string>([
+        ['etl__etl_query', 'etl'],
+        ['etl__etl_transform', 'etl'],
+      ]);
+      const { executor } = createExecutor({
+        dto: { ...baseDto, provider: 'etl', providers: ['etl'] },
+        toolToProviderMap,
+        mcpTools: [
+          {
+            name: 'etl__etl_query',
+            description: '',
+            inputSchema: { type: 'object', properties: { sql: { type: 'string' } } },
+            annotations: { readOnlyHint: true },
+          },
+          {
+            name: 'etl__etl_transform',
+            description: '',
+            inputSchema: { type: 'object', properties: { sql: { type: 'string' } } },
+            annotations: { readOnlyHint: false },
+          },
+        ],
+      });
+
+      for (let i = 1; i <= 6; i++) {
+        await executor.run([{ name: 'etl__etl_query', args: { sql: `SELECT ${i}` } }]);
+      }
+      const blocked = await executor.run([{ name: 'etl__etl_query', args: { sql: 'SELECT 7' } }]);
+      expect(blocked[0].content).toContain('[DỪNG LẶP ETL SANDBOX]');
+
+      // Run etl_transform -> resets etl:readonly bucket so etl_query works again
+      const tx = await executor.run([{ name: 'etl__etl_transform', args: { sql: 'SELECT 10' } }]);
+      expect(tx[0].content).toContain('[CHỈ DẪN BƯỚC TIẾP]: etl.etl_transform');
+
+      const afterReset = await executor.run([{ name: 'etl__etl_query', args: { sql: 'SELECT 8' } }]);
+      expect(afterReset[0].content).toContain('[CHỈ DẪN BƯỚC TIẾP]: etl.etl_query');
+    });
+
+    it('counts parallel read-only etl_query calls within one run() batch as 1 round', async () => {
+      mockMcpClient.callTool.mockResolvedValue({
+        content: [
+          {
+            type: 'text',
+            text: JSON.stringify({ exitCode: 0, stdout: '[]', stderr: '', timedOut: false }),
+          },
+        ],
+        isError: false,
+      });
+
+      const toolToProviderMap = new Map<string, string>([['etl__etl_query', 'etl']]);
+      const { executor } = createExecutor({
+        dto: { ...baseDto, provider: 'etl', providers: ['etl'] },
+        toolToProviderMap,
+        mcpTools: [
+          {
+            name: 'etl__etl_query',
+            description: '',
+            inputSchema: { type: 'object', properties: { sql: { type: 'string' } } },
+            annotations: { readOnlyHint: true },
+          },
+        ],
+      });
+
+      // Step 1: 4 parallel queries = 1 round
+      const batch1 = await executor.run([
+        { name: 'etl__etl_query', args: { sql: 'SELECT 1' } },
+        { name: 'etl__etl_query', args: { sql: 'SELECT 2' } },
+        { name: 'etl__etl_query', args: { sql: 'SELECT 3' } },
+        { name: 'etl__etl_query', args: { sql: 'SELECT 4' } },
+      ]);
+      expect(batch1.every((r) => r.content.includes('[CHỈ DẪN BƯỚC TIẾP]'))).toBe(true);
+
+      // Step 2: 3 more parallel queries must still run cleanly (round 2 < 4)
+      const batch2 = await executor.run([
+        { name: 'etl__etl_query', args: { sql: 'SELECT 5' } },
+        { name: 'etl__etl_query', args: { sql: 'SELECT 6' } },
+        { name: 'etl__etl_query', args: { sql: 'SELECT 7' } },
+      ]);
+      expect(batch2.every((r) => r.content.includes('[CHỈ DẪN BƯỚC TIẾP]'))).toBe(true);
+      expect(mockMcpClient.callTool).toHaveBeenCalledTimes(7);
+    });
   });
 
   describe('HITL resume priorToolCalls & completedApprovedCalls guard', () => {
@@ -1185,6 +1410,167 @@ describe('ToolCallExecutor', () => {
       const snap4Blocked = await executor.run([{ id: 's4', name: 'portal_snapshot', args: {} }]);
       expect(snap4Blocked[0].content).toContain('không thực thi lại nữa');
       expect(mockMcpClient.callTool).toHaveBeenCalledTimes(3);
+    });
+  });
+
+  describe('Pre-flight artifact existence guard before HITL', () => {
+    it('blocks upload_artifact_file BEFORE ApprovalRequiredError when error_rows.csv does not exist yet', async () => {
+      const listTurnFiles = jest.fn().mockResolvedValue(['manifest.json', 'source.csv']);
+      const { executor } = createExecutor({
+        dto: { ...baseDto, provider: 'google_drive', artifactTurnId: 'turn-hitl-1' },
+        tmpManager: { listTurnFiles },
+        riskGate: { isDestructive: jest.fn().mockReturnValue(true) },
+        mcpTools: [
+          {
+            name: 'upload_artifact_file',
+            description: 'Upload artifact to Drive',
+            inputSchema: {
+              type: 'object',
+              properties: { turnId: { type: 'string' }, filePath: { type: 'string' } },
+            },
+            annotations: { destructiveHint: true },
+          },
+        ],
+      });
+
+      const blocked = await executor.run([
+        {
+          id: 'u1',
+          name: 'upload_artifact_file',
+          args: { turnId: 'turn-hitl-1', filePath: 'error_rows.csv' },
+        },
+      ]);
+
+      expect(blocked[0].content).toContain('[THIẾU ARTIFACT ĐẦU VÀO]');
+      expect(blocked[0].content).toContain('error_rows.csv');
+      expect(executor.getToolCalls()[0].status).toBe('error');
+      expect(mockMcpClient.callTool).not.toHaveBeenCalled();
+
+      // Once file exists, proceeds to HITL ApprovalRequiredError cleanly
+      listTurnFiles.mockResolvedValue(['manifest.json', 'source.csv', 'error_rows.csv']);
+      await expect(
+        executor.run([
+          {
+            id: 'u2',
+            name: 'upload_artifact_file',
+            args: { turnId: 'turn-hitl-1', filePath: 'error_rows.csv' },
+          },
+        ]),
+      ).rejects.toMatchObject({ name: 'ApprovalRequiredError' });
+    });
+
+    it('blocks payloadFilePath consumer before HITL when containerPath points to missing artifact', async () => {
+      const listTurnFiles = jest.fn().mockResolvedValue(['manifest.json']);
+      const { executor } = createExecutor({
+        dto: { ...baseDto, provider: 'google_sheets', artifactTurnId: 'turn-hitl-2' },
+        tmpManager: { listTurnFiles },
+        riskGate: { isDestructive: jest.fn().mockReturnValue(true) },
+        mcpTools: [
+          {
+            name: 'batch_update_values',
+            description: 'Batch update sheets',
+            inputSchema: { type: 'object', properties: {} },
+            annotations: { destructiveHint: true },
+          },
+        ],
+      });
+
+      const blocked = await executor.run([
+        {
+          id: 'b1',
+          name: 'batch_update_values',
+          args: {
+            spreadsheetId: 's-1',
+            payloadFilePath: '/tmp/artifacts/turn-hitl-2/transformed_matrix.json',
+          },
+        },
+      ]);
+
+      expect(blocked[0].content).toContain('[THIẾU ARTIFACT ĐẦU VÀO]');
+      expect(blocked[0].content).toContain('transformed_matrix.json');
+      expect(listTurnFiles).toHaveBeenCalledWith('turn-hitl-2');
+    });
+  });
+
+  describe('IToolExecutionGuard pluggability & non-file isolation', () => {
+    it('AC-25: thực thi đầy đủ lifecycle của custom IToolExecutionGuard mà không cần sửa ToolCallExecutor', async () => {
+      const lifecycle: string[] = [];
+      const customGuard: IToolExecutionGuard = {
+        beginBatch: () => {
+          lifecycle.push('beginBatch');
+        },
+        beforeExecute: (ctx) => {
+          lifecycle.push(`beforeExecute:${ctx.rawName}`);
+          if (ctx.rawName === 'blocked_tool') {
+            return {
+              rejectMessage: '[BLOCKED BY CUSTOM GUARD]',
+              logReason: 'custom guard policy',
+            };
+          }
+          return null;
+        },
+        afterOutcome: (ctx) => {
+          lifecycle.push(`afterOutcome:${ctx.rawName}`);
+          return `${ctx.preparedFeed} [TAGGED_BY_GUARD]`;
+        },
+        commitBatch: () => {
+          lifecycle.push('commitBatch');
+        },
+      };
+
+      mockMcpClient.callTool.mockReset();
+      mockMcpClient.callTool.mockResolvedValue({
+        content: [{ type: 'text', text: 'result data' }],
+        isError: false,
+      });
+
+      const { executor } = createExecutor({ guards: [customGuard] });
+      const results = await executor.run([
+        { id: 'c1', name: 'blocked_tool', args: {} },
+        { id: 'c2', name: 'allowed_tool', args: {} },
+      ]);
+
+      expect(results[0].content).toBe('[BLOCKED BY CUSTOM GUARD]');
+      expect(results[1].content).toBe('result data [TAGGED_BY_GUARD]');
+      expect(mockMcpClient.callTool).toHaveBeenCalledTimes(1);
+      expect(lifecycle).toEqual([
+        'beginBatch',
+        'beforeExecute:blocked_tool',
+        'beforeExecute:allowed_tool',
+        'afterOutcome:allowed_tool',
+        'commitBatch',
+      ]);
+    });
+
+    it('AC-25 & AC-26: turn non-file SQL Server chạy 8 query liên tiếp không bị compute quota chặn và không gọi listTurnFiles', async () => {
+      mockMcpClient.callTool.mockReset();
+      mockMcpClient.callTool.mockResolvedValue({
+        content: [{ type: 'text', text: 'result data' }],
+        isError: false,
+      });
+      const listTurnFiles = jest.fn().mockResolvedValue([]);
+      const { executor } = createExecutor({
+        dto: {
+          ...baseDto,
+          provider: 'sql_server',
+          hasAttachedFiles: false,
+          prompt: 'Thống kê dữ liệu doanh thu tháng 3',
+        },
+        tmpManager: { listTurnFiles },
+      });
+
+      const calls = Array.from({ length: 8 }, (_, idx) => ({
+        id: `q${idx}`,
+        name: 'execute_query',
+        args: { query: `SELECT ${idx}` },
+      }));
+      const results = await executor.run(calls);
+
+      expect(results).toHaveLength(8);
+      for (const res of results) {
+        expect(res.content).toBe('result data');
+      }
+      expect(listTurnFiles).not.toHaveBeenCalled();
     });
   });
 });

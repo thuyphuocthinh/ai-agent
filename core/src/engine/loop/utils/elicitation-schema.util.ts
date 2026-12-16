@@ -7,6 +7,8 @@ import type {
 
 const MAX_ELICITATION_FIELDS = 3;
 const SYSTEM_AUTO_ARGS = new Set(['turnId']);
+/** Các tham số code/truy vấn do chính LLM tự sinh, không bao giờ bật Form bắt user nhập tay. */
+const LLM_SYNTHESIZED_ARG_NAMES = new Set(['sql', 'code', 'query', 'script']);
 const DISCOVERY_TOOL_PREFIXES = [
   'get_',
   'read_',
@@ -99,7 +101,11 @@ export function extractMissingElicitationSpec(
   args: Record<string, unknown>,
   rawToolName: string,
 ): ElicitationSpec | null {
-  if (!toolDef?.inputSchema || isDiscoveryTool(rawToolName)) {
+  if (
+    !toolDef?.inputSchema ||
+    toolDef.annotations?.readOnlyHint === true ||
+    isDiscoveryTool(rawToolName)
+  ) {
     return null;
   }
 
@@ -128,6 +134,7 @@ export function extractMissingElicitationSpec(
 
     const needsInput = (isMissingValue(value) && !hasDefault) || isEnumMismatch;
     if (!needsInput) continue;
+    if (LLM_SYNTHESIZED_ARG_NAMES.has(key)) return null;
 
     const fieldSpec = toFieldSpec(key, prop, true);
     if (!fieldSpec) return null;

@@ -1,17 +1,72 @@
+import { CAPABILITY_PROFILE_BY_PROVIDER } from '../../../constants/capability-profile.constant';
+import type { McpToolDto } from '../../../contracts/dtos/mcp.dto';
 import type {
   CompletedApprovedCall,
   ParsedInsertValues,
   ToolErrorClass,
 } from '../../../contracts/engine/tool-execution.types';
+import type { ICapabilityProfile } from '../../../contracts/engine/tool-execution-guard.interface';
 import type { RunReactLoopRequestDto } from '../../../contracts/dtos/react-loop.dto';
+
+const PREVIEW_ARG_KEYS = ['code', 'sql', 'query'] as const;
+
+export function isSystemComputeProvider(provider?: string): boolean {
+  return Boolean(provider && CAPABILITY_PROFILE_BY_PROVIDER.has(provider));
+}
+
+export function matchesCapabilityExecutionTool(
+  profile: Pick<ICapabilityProfile, 'executionToolNames' | 'executionSchemaKeys'>,
+  rawName: string,
+  toolDef?: Pick<McpToolDto, 'inputSchema'>,
+): boolean {
+  if (profile.executionToolNames.includes(rawName)) {
+    return true;
+  }
+  const props = toolDef?.inputSchema?.properties;
+  if (!props || typeof props !== 'object') {
+    return false;
+  }
+  return profile.executionSchemaKeys.some((key) =>
+    Object.prototype.hasOwnProperty.call(props, key),
+  );
+}
+
+export function isSystemComputeExecutionTool(
+  provider: string,
+  rawName: string,
+  toolDef?: Pick<McpToolDto, 'inputSchema'>,
+): boolean {
+  const profile = CAPABILITY_PROFILE_BY_PROVIDER.get(provider);
+  if (!profile) {
+    return false;
+  }
+  return matchesCapabilityExecutionTool(profile, rawName, toolDef);
+}
+
+/**
+ * Xác định khóa nhóm quota chạy liên tiếp theo `provider:mode` (`readonly` vs `exec`).
+ * Giúp tách riêng quota giữa các provider (VD `compute` vs `etl`) và giữa bước
+ * đọc/khám phá (`readOnlyHint: true`, VD `etl_query`) với bước thực thi/biến đổi (`etl_transform`).
+ */
+export function resolveSystemComputeQuotaKey(
+  provider: string,
+  rawName: string,
+  toolDef?: Pick<McpToolDto, 'inputSchema' | 'annotations'>,
+): string | null {
+  if (!isSystemComputeExecutionTool(provider, rawName, toolDef)) {
+    return null;
+  }
+  const mode = toolDef?.annotations?.readOnlyHint === true ? 'readonly' : 'exec';
+  return `${provider}:${mode}`;
+}
 
 export function isComputeCapableTurn(
   dto: Pick<RunReactLoopRequestDto, 'hasAttachedFiles' | 'provider' | 'providers'>,
 ): boolean {
-  if (dto.hasAttachedFiles || dto.provider === 'compute') {
+  if (dto.hasAttachedFiles || isSystemComputeProvider(dto.provider)) {
     return true;
   }
-  return Boolean(dto.providers && dto.providers.includes('compute'));
+  return Boolean(dto.providers?.some((p) => isSystemComputeProvider(p)));
 }
 
 export function parseInsertValues(query: string): ParsedInsertValues | null {
@@ -116,11 +171,11 @@ export function formatResultPreview(text: string): string {
 
 /** Trích xuất preview tham số ưu tiên code/query cho syntax highlighting ở Frontend */
 export function formatArgsPreview(args: Record<string, unknown>): string {
-  if (typeof args.code === 'string') {
-    return args.code;
-  }
-  if (typeof args.query === 'string') {
-    return args.query;
+  for (const key of PREVIEW_ARG_KEYS) {
+    const candidate = args[key];
+    if (typeof candidate === 'string') {
+      return candidate;
+    }
   }
 
   const values = Object.values(args);

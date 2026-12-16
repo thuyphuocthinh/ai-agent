@@ -8,32 +8,36 @@ import {
   isTextPreviewableMime,
   sanitizeAttachmentFilename,
 } from '../../../common/text/attachment-file.util';
-import { profileTabularFile } from '../../../common/text/tabular-schema-profiler.util';
+import {
+  profileTabularFileAsync,
+  resolveTabularFormat,
+} from '../../../common/text/tabular-schema-profiler.util';
 import type { ITurnAttachmentRef } from '../../../contracts/queue/job-data.interface';
 import {
   ARTIFACT_TMP_MANAGER,
   type IArtifactTmpManager,
   type IStagedTurnFileInfo,
 } from '../../../contracts/storage/artifact-tmp.interface';
-import type { TurnBatchManifest } from '../../../contracts/storage/tabular-manifest.interface';
+import type {
+  StagedFileWritePlan,
+  TabularFileSchemaSummary,
+  TurnBatchManifest,
+} from '../../../contracts/storage/tabular-manifest.interface';
 import {
   type IStorageService,
   type IStoredBinaryFile,
   STORAGE_SERVICE,
 } from '../../../contracts/storage/storage.interface';
+import {
+  type ITabularProfiler,
+  TABULAR_PROFILER,
+} from '../../../contracts/storage/tabular-profiler.interface';
 import { readUrlSafely } from '../../../infrastructure/tools/openapi/ssrf-safe-http-reader.util';
 import { mapWithConcurrencyLimit } from '../../../common/async/bounded-concurrency.util';
 import { buildTurnAttachmentsPromptBlock } from './utils/turn-attachment-prompt.util';
 
 const LOCAL_STORAGE_URL_PATTERN = /\/api\/storage\/local\/([^?#]+)/;
 const MAX_CONCURRENT_STAGING_FILES = 2;
-
-type StagedFileWritePlan = {
-  originalName: string;
-  safeFilename: string;
-  buffer: Buffer;
-  mimeType: string;
-};
 
 @Injectable()
 export class TurnArtifactStagingService {
@@ -46,27 +50,44 @@ export class TurnArtifactStagingService {
     @Optional()
     @Inject(STORAGE_SERVICE)
     private readonly storageService?: IStorageService,
+    @Optional()
+    @Inject(TABULAR_PROFILER)
+    private readonly tabularProfiler?: ITabularProfiler,
   ) {}
 
   async stageAndBuildPromptBlock(
     turnId: string,
     files?: readonly ITurnAttachmentRef[],
   ): Promise<string> {
-    const staged = await this.stageFilesForTurn(turnId, files);
-    return buildTurnAttachmentsPromptBlock(turnId, staged);
+    const { staged, warning } = await this.stageBatchInternal(turnId, files);
+    return buildTurnAttachmentsPromptBlock(turnId, staged, warning);
   }
 
   async stageFilesForTurn(
     turnId: string,
     files?: readonly ITurnAttachmentRef[],
   ): Promise<IStagedTurnFileInfo[]> {
+    const { staged } = await this.stageBatchInternal(turnId, files);
+    return staged;
+  }
+
+  private async stageBatchInternal(
+    turnId: string,
+    files?: readonly ITurnAttachmentRef[],
+  ): Promise<{ staged: IStagedTurnFileInfo[]; warning?: string }> {
     const tmpManager = this.tmpManager;
     if (!files || files.length === 0 || !tmpManager || !tmpManager.saveBinaryFile) {
-      return [];
+      return { staged: [] };
     }
     const saveBinaryFile = tmpManager.saveBinaryFile.bind(tmpManager);
 
     const bounded = files.slice(0, ATTACHMENT_CONSTANTS.MAX_FILES_PER_TURN);
+    const omittedFileCount = Math.max(0, files.length - bounded.length);
+    let warning: string | undefined;
+    if (omittedFileCount > 0) {
+      warning = `Đã bỏ qua ${omittedFileCount} file vượt giới hạn ${ATTACHMENT_CONSTANTS.MAX_FILES_PER_TURN} file/lượt.`;
+      this.logger.warn(warning);
+    }
     const fetchedPairs = await mapWithConcurrencyLimit(
       bounded,
       MAX_CONCURRENT_STAGING_FILES,
@@ -93,16 +114,26 @@ export class TurnArtifactStagingService {
       MAX_CONCURRENT_STAGING_FILES,
       (plan) => this.persistStagedFile(turnId, plan, tmpManager, saveBinaryFile),
     );
-    await this.writeTurnBatchManifest(turnId, staged, totalBytes);
-    return staged;
+    await this.writeTurnBatchManifest(
+      turnId,
+      staged,
+      totalBytes,
+      omittedFileCount,
+      warning,
+    );
+    return { staged, warning };
   }
 
   private async writeTurnBatchManifest(
     turnId: string,
     staged: readonly IStagedTurnFileInfo[],
     totalBytes: number,
+    omittedFileCount: number,
+    warning?: string,
   ): Promise<void> {
-    if (staged.length === 0 || !this.tmpManager?.saveJsonToFile) return;
+    if (staged.length === 0 || !this.tmpManager || !this.tmpManager.saveJsonToFile) {
+      return;
+    }
     const manifest: TurnBatchManifest = {
       turnId,
       generatedAt: new Date().toISOString(),
@@ -117,6 +148,12 @@ export class TurnArtifactStagingService {
         ...(item.schema ? { schema: item.schema } : {}),
       })),
     };
+    if (omittedFileCount > 0) {
+      manifest.omittedFileCount = omittedFileCount;
+    }
+    if (warning) {
+      manifest.warning = warning;
+    }
     try {
       await this.tmpManager.saveJsonToFile(
         turnId,
@@ -170,12 +207,7 @@ export class TurnArtifactStagingService {
       ? extractTextPreviewLines(plan.buffer, ATTACHMENT_CONSTANTS.TEXT_PREVIEW_MAX_LINES)
       : undefined;
 
-    const schema = profileTabularFile(
-      plan.safeFilename,
-      plan.mimeType,
-      plan.buffer,
-      ATTACHMENT_CONSTANTS.SCHEMA_PREVIEW_SAMPLE_ROWS,
-    );
+    const schema = await this.resolveFileSchema(turnId, plan);
 
     const staged: IStagedTurnFileInfo = {
       originalName: plan.originalName,
@@ -189,6 +221,29 @@ export class TurnArtifactStagingService {
       staged.schema = schema;
     }
     return staged;
+  }
+
+  private async resolveFileSchema(
+    turnId: string,
+    plan: StagedFileWritePlan,
+  ): Promise<TabularFileSchemaSummary | undefined> {
+    if (resolveTabularFormat(plan.safeFilename, plan.mimeType) === 'other') {
+      return undefined;
+    }
+    const sidecarSchema = await this.tabularProfiler?.profileFile({
+      turnId,
+      filename: plan.safeFilename,
+      maxSampleRows: ATTACHMENT_CONSTANTS.SCHEMA_PREVIEW_SAMPLE_ROWS,
+    });
+    if (sidecarSchema) {
+      return sidecarSchema;
+    }
+    return profileTabularFileAsync(
+      plan.safeFilename,
+      plan.mimeType,
+      plan.buffer,
+      ATTACHMENT_CONSTANTS.SCHEMA_PREVIEW_SAMPLE_ROWS,
+    );
   }
 
   private async fetchAndValidateBuffer(

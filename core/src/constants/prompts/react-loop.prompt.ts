@@ -49,3 +49,9 @@ export const CASCADE_HANDOVER_HEADER =
 export const CASCADE_HANDOVER_FOOTER =
   'Hãy dùng lại các kết quả đã THÀNH CÔNG ở trên (không gọi lại nếu không cần) và khắc phục lỗi để hoàn tất yêu cầu.';
 
+export const COMPUTE_MISSING_OUTPUT_NUDGE =
+  '[LƯU Ý TIẾN ĐỘ]: Bạn đã chạy nhiều bước thăm dò nhưng chưa tạo file đầu ra (`transformed_matrix.json` / `error_rows.csv`). Ở bước TIẾP THEO, hãy viết ngay script/SQL hoàn chỉnh để chuẩn hóa, xuất file và in bảng tóm tắt — KHÔNG chỉ chạy lệnh kiểm tra thêm.';
+
+export const SANDBOX_SUCCESS_NEXT_STEP_TEMPLATE =
+  '\n[CHỈ DẪN BƯỚC TIẾP]: {toolName} đã hoàn tất (exitCode=0). Nếu dữ liệu/file output đã tạo xong, hãy chuyển ngay sang bước tiếp theo (như batch_update_values, upload_artifact_file hoặc trả lời người dùng) — KHÔNG gọi lại {toolName} chỉ để đọc hoặc in lại file vừa xuất.';
+

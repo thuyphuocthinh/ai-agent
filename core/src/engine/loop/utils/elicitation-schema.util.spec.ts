@@ -117,6 +117,50 @@ describe('elicitation-schema.util', () => {
 
       expect(extractMissingElicitationSpec(complexTool, {}, 'batch_update')).toBeNull();
     });
+
+    it('TC-02b: skips schema elicitation for LLM-synthesized sql/code/query parameters (etl_transform, run_python)', () => {
+      const etlTransformTool: McpToolDto = {
+        name: 'etl_transform',
+        description: 'Run DuckDB SQL pipeline',
+        inputSchema: {
+          type: 'object',
+          required: ['turnId', 'sql'],
+          properties: {
+            turnId: { type: 'string' },
+            sql: { type: 'string', description: 'DuckDB SELECT query' },
+          },
+        },
+      };
+      const pythonTool: McpToolDto = {
+        name: 'run_python',
+        description: 'Run Python code',
+        inputSchema: {
+          type: 'object',
+          required: ['code'],
+          properties: {
+            code: { type: 'string' },
+          },
+        },
+      };
+
+      expect(extractMissingElicitationSpec(etlTransformTool, {}, 'etl_transform')).toBeNull();
+      expect(extractMissingElicitationSpec(pythonTool, {}, 'run_python')).toBeNull();
+    });
+
+    it('TC-02c: skips schema elicitation for any tool marked readOnlyHint=true', () => {
+      const readOnlyTool: McpToolDto = {
+        name: 'custom_lookup',
+        description: 'Custom read-only lookup',
+        annotations: { readOnlyHint: true },
+        inputSchema: {
+          type: 'object',
+          required: ['filter'],
+          properties: { filter: { type: 'string' } },
+        },
+      };
+
+      expect(extractMissingElicitationSpec(readOnlyTool, {}, 'custom_lookup')).toBeNull();
+    });
   });
 
   describe('parseStructuredElicitationError (AC-2)', () => {

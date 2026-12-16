@@ -102,6 +102,32 @@ services:
       retries: 10
       start_period: 15s
 
+  rust-etl-sidecar:
+    build:
+      context: ./rust-etl-sidecar
+      dockerfile: Dockerfile
+    container_name: agent-local-rust-etl-sidecar
+    user: "1000:1000"
+    environment:
+      ARTIFACTS_DIR: /tmp/artifacts
+      RUST_ETL_PORT: 3020
+      RUST_LOG: info
+    ports:
+      - "127.0.0.1:${RUST_ETL_PORT:-3020}:3020"
+    volumes:
+      - ./.tmp/artifacts:/tmp/artifacts:rw
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 1024M
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:3020/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+
 volumes:
   agent-local-pgdata:
   agent-local-mcp-auth-pgdata:

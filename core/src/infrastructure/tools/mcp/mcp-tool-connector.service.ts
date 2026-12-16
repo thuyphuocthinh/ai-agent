@@ -22,6 +22,7 @@ import {
   CACHE,
   ORCHESTRATION_CONSTANTS,
   ORCHESTRATION_ERROR,
+  SYSTEM_MCP_PROVIDERS,
 } from '../../../constants';
 import { CircuitBreakerService } from '../../resilience/circuit-breaker.service';
 import { ProviderConcurrencyLimiterService } from '../../resilience/provider-concurrency-limiter.service';
@@ -43,6 +44,7 @@ import { McpCatalogClientService } from './mcp-catalog-client.service';
 const MCP_CLIENT_IDLE_TTL_MS = 600_000;
 const MCP_TOOLS_CACHE_TTL_MS = 300_000;
 const MCP_RESOURCE_CONTENT_CACHE_TTL_MS = 300_000;
+const SYSTEM_PROVIDER_SET: ReadonlySet<string> = new Set(SYSTEM_MCP_PROVIDERS);
 
 interface CacheEntry<T> {
   data: T[];
@@ -445,7 +447,7 @@ export class McpToolConnectorService implements IToolProvider {
     provider: string,
   ): CallToolResponseDto {
     if (!result.content || !Array.isArray(result.content)) return result;
-    const secretsOnly = provider === 'compute';
+    const secretsOnly = SYSTEM_PROVIDER_SET.has(provider);
     return {
       ...result,
       content: result.content.map((item) => {

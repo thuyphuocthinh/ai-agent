@@ -151,6 +151,10 @@ export const ORCHESTRATION_CONSTANTS = {
   // Chặn vòng lặp gọi compute.run_python liên tiếp nhiều lần khi kết quả đã thành công (exitCode=0)
   // mà LLM cứ in/đọc lại output thay vì chuyển sang công cụ bước tiếp theo.
   MAX_CONSECUTIVE_COMPUTE_SUCCESS_RUNS: 4,
+  // Ngưỡng vòng đọc liên tiếp riêng cho etl_query (read-only) khi đối soát nhiều bảng/nhiều sheet.
+  MAX_CONSECUTIVE_READONLY_ETL_RUNS: 6,
+  // Trần tổng số vòng thực thi thành công của nhóm compute + etl trong 1 turn (chống ping-pong qua lại đốt MAX_REACT_STEPS).
+  MAX_SYSTEM_COMPUTE_CALLS_PER_TURN: 10,
   // Giai đoạn System, mục 4 (nâng cấp — phân loại lỗi theo mã HTTP status,
   // xem tool-error-classifier.util.ts) — với lỗi ĐƯỢC PHÂN LOẠI "retryable"
   // (429/502/503/504 — kinh điển cho lỗi TẠM THỜI), tự thử lại NGAY TRONG
@@ -623,11 +627,13 @@ export const PROVIDER_DESCRIPTIONS: Record<string, string> = {
   github: 'Truy cập repository, issue, pull request trên GitHub.',
   compute:
     'Chạy code Python để tính toán/xử lý dữ liệu chính xác (phần trăm, trung bình, so sánh ngày giờ...) — dùng khi phép tính có thể sai nếu tự làm bằng suy luận ngôn ngữ. Không truy cập được hệ thống/dữ liệu ngoài.',
+  etl:
+    'Truy vấn và chuẩn hóa/join dữ liệu bảng lớn (CSV, TSV, XLSX, XLS, JSON) bằng DuckDB SQL tốc độ cao trên /tmp/artifacts/{turnId}/, xuất trực tiếp transformed_matrix.json và error_rows.csv mà không cần viết Python.',
   kintone:
     'Truy vấn hồ sơ khách hàng doanh nghiệp, tìm kiếm khách hàng, đối soát hợp đồng và dữ liệu CRM Kintone.',
 };
 
-export const SYSTEM_MCP_PROVIDERS = ['compute'] as const;
+export const SYSTEM_MCP_PROVIDERS = ['compute', 'etl'] as const;
 
 // Nhãn hiển thị thống nhất giữa Live stream và F5 History cho chế độ Frontline Single Agent.
 export const SINGLE_AGENT_DISPLAY_PERSONA = {

@@ -19,6 +19,7 @@ description: Audit code quality, performance, and security across TypeScript, Re
 |---|---|
 | **Always (all code files)** | `references/common-smells.md` |
 | **TypeScript / JavaScript (`*.ts`, `*.tsx`, `*.js`, `*.vue`)** | `references/typescript-clean-code.md` |
+| **Rust (`*.rs`, `Cargo.toml`)** | `references/rust-clean-code.md` |
 | **React UI (`*.tsx`, `*.jsx`, `components/`, `hooks/`)** | `references/frontend-react.md` |
 | **Next.js App Router (`app/`, `actions/`, `route.ts`, RSC)** | `references/frontend-nextjs.md` |
 | **Vue 3 / Pinia / Router (`*.vue`, `composables/`, `stores/`)** | `references/frontend-vue.md` |

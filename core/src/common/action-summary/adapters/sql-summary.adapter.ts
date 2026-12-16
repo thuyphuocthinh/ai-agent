@@ -26,7 +26,10 @@ export class SqlSummaryAdapter implements ActionSummaryAdapter {
         : 'Tra cứu cấu trúc cơ sở dữ liệu';
     }
 
-    const query = typeof args.query === 'string' ? args.query.trim() : '';
+    const rawSql = [args.query, args.sql].find(
+      (v): v is string => typeof v === 'string' && v.trim().length > 0,
+    );
+    const query = rawSql ? rawSql.trim() : '';
     if (!query) {
       return 'Truy vấn cơ sở dữ liệu';
     }

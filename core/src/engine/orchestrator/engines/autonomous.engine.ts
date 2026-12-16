@@ -202,6 +202,13 @@ export class AutonomousEngine implements IExecutionEngine {
           `[AutonomousEngine] Frontline Tool RAG: Chọn ${selected.length} agents (${selected.map((a) => a.provider).join(', ')}), ẩn ${ranked.omittedCount} agents để tiết kiệm tokens`,
         );
       }
+    } else {
+      selected = preserveRequiredFrontlineAgents(
+        selected,
+        connectedAgents,
+        prompt,
+        hasAttachedFiles,
+      );
     }
 
     return jitAuthCandidates.length > 0
@@ -284,8 +291,9 @@ export class AutonomousEngine implements IExecutionEngine {
     const hasAttachedFiles = Boolean(
       data.attachedFiles && data.attachedFiles.length > 0,
     );
+    const routingPrompt = context.userPrompt ?? data.prompt ?? prompt;
     const effectiveAgents = await this.selectFrontlineAgents(
-      prompt,
+      routingPrompt,
       agents,
       hasAttachedFiles,
     );
@@ -346,15 +354,16 @@ export class AutonomousEngine implements IExecutionEngine {
         );
       }
 
-      const priorToolCalls =
-        (context.metadata?.priorToolCalls as ToolCallTraceDto[]) ?? [];
-      const allToolCalls = [...priorToolCalls, ...result.toolCalls];
+      const displayedToolCalls = this.resolveTurnDisplayTools(
+        context,
+        result.toolCalls,
+      );
 
-      if (allToolCalls.length === 0) {
-        return buildAnswer(result.answer, allToolCalls);
+      if (displayedToolCalls.length === 0) {
+        return buildAnswer(result.answer, displayedToolCalls);
       }
-      return buildAnswer(result.answer, allToolCalls, [
-        this.buildAgentStep(prompt, allToolCalls, result.answer),
+      return buildAnswer(result.answer, displayedToolCalls, [
+        this.buildAgentStep(prompt, displayedToolCalls, result.answer),
       ]);
     } catch (error) {
       return this.handleExecuteError(error, context);
@@ -531,7 +540,7 @@ export class AutonomousEngine implements IExecutionEngine {
         context,
         error.question,
         error.candidates,
-        [...priorToolCalls, ...(error.toolCalls ?? [])],
+        error.toolCalls ?? [],
       );
     }
 
@@ -567,10 +576,13 @@ export class AutonomousEngine implements IExecutionEngine {
     context: EngineExecutionContext,
     question: string,
     rawCandidates: readonly IClarificationCandidate[],
-    toolCalls: ToolCallTraceDto[],
+    newToolCalls: readonly ToolCallTraceDto[],
   ): Promise<AnswerResult> {
     const { data, prompt, history } = context;
     this.metrics.incrementBehaviorSignal('clarification_required');
+    const priorToolCalls =
+      (context.metadata?.priorToolCalls as ToolCallTraceDto[]) ?? [];
+    const checkpointToolCalls = [...priorToolCalls, ...newToolCalls];
     const candidates: AvailableAgentDto[] = rawCandidates.map((c) => ({
       provider: c.id,
       label: c.label,
@@ -581,14 +593,18 @@ export class AutonomousEngine implements IExecutionEngine {
       data,
       prompt,
       [],
-      toolCalls,
+      checkpointToolCalls,
       history,
       question,
       candidates,
       [],
       EExecutionEngineMode.AUTONOMOUS,
     );
-    return this.withAgentStep(paused, prompt, toolCalls);
+    return this.withAgentStep(
+      paused,
+      prompt,
+      this.resolveTurnDisplayTools(context, newToolCalls),
+    );
   }
 
   private async pauseForApproval(
@@ -617,7 +633,11 @@ export class AutonomousEngine implements IExecutionEngine {
       [],
       EExecutionEngineMode.AUTONOMOUS,
     );
-    return this.withAgentStep(paused, prompt, toolCalls);
+    return this.withAgentStep(
+      paused,
+      prompt,
+      this.resolveTurnDisplayTools(context, error.toolCalls ?? []),
+    );
   }
 
   private async pauseForAuth(
@@ -638,7 +658,11 @@ export class AutonomousEngine implements IExecutionEngine {
       [],
       EExecutionEngineMode.AUTONOMOUS,
     );
-    return this.withAgentStep(paused, prompt, toolCalls);
+    return this.withAgentStep(
+      paused,
+      prompt,
+      this.resolveTurnDisplayTools(context, error.toolCalls ?? []),
+    );
   }
 
   private async pauseForElicitation(
@@ -659,7 +683,25 @@ export class AutonomousEngine implements IExecutionEngine {
       [],
       EExecutionEngineMode.AUTONOMOUS,
     );
-    return this.withAgentStep(paused, prompt, toolCalls);
+    return this.withAgentStep(
+      paused,
+      prompt,
+      this.resolveTurnDisplayTools(context, error.toolCalls ?? []),
+    );
+  }
+
+  private resolveTurnDisplayTools(
+    context: EngineExecutionContext,
+    newTools: readonly ToolCallTraceDto[],
+  ): ToolCallTraceDto[] {
+    if (!Array.isArray(context.metadata?.priorToolCalls)) {
+      return [...newTools];
+    }
+    const rawCurrentTurn = context.metadata?.currentTurnToolCalls;
+    if (!Array.isArray(rawCurrentTurn)) {
+      return [...newTools];
+    }
+    return [...(rawCurrentTurn as ToolCallTraceDto[]), ...newTools];
   }
 
   private withAgentStep(
@@ -1054,7 +1096,7 @@ export class AutonomousEngine implements IExecutionEngine {
       prompt: followUpPrompt,
       agents,
       history: checkpoint.history,
-      metadata: { priorToolCalls },
+      metadata: { priorToolCalls, currentTurnToolCalls: [trace] },
     };
     return this.execute(context);
   }
@@ -1171,6 +1213,7 @@ export class AutonomousEngine implements IExecutionEngine {
       history: checkpoint.history,
       metadata: {
         priorToolCalls,
+        currentTurnToolCalls: [executedPendingTool],
         completedApprovedCalls,
       },
     };

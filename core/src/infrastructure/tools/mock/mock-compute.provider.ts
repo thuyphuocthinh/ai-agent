@@ -38,15 +38,36 @@ const TOOLS: McpToolDto[] = [
   },
 ];
 
+function resolveComputeTurnId(
+  args: Record<string, unknown>,
+  context?: ToolContext,
+): string {
+  if (typeof args.turnId === 'string' && args.turnId.trim()) {
+    return args.turnId.trim();
+  }
+  if (typeof args.turn_id === 'string' && args.turn_id.trim()) {
+    return args.turn_id.trim();
+  }
+  if (context && context.messageId) {
+    return context.messageId;
+  }
+  if (context && context.workspaceId) {
+    return context.workspaceId;
+  }
+  return 'turn-default';
+}
+
 export function createMockComputeProvider(
   runnerOrTmpManager?: DockerPythonSandboxRunner | IArtifactTmpManager,
 ): MockProvider {
-  const runner =
-    runnerOrTmpManager && 'runPython' in runnerOrTmpManager
-      ? (runnerOrTmpManager as DockerPythonSandboxRunner)
-      : runnerOrTmpManager
-      ? new DockerPythonSandboxRunner(runnerOrTmpManager as IArtifactTmpManager)
-      : undefined;
+  let runner: DockerPythonSandboxRunner | undefined;
+  if (runnerOrTmpManager && 'runPython' in runnerOrTmpManager) {
+    runner = runnerOrTmpManager as DockerPythonSandboxRunner;
+  } else if (runnerOrTmpManager) {
+    runner = new DockerPythonSandboxRunner(
+      runnerOrTmpManager as IArtifactTmpManager,
+    );
+  }
 
   return {
     id: MOCK_COMPUTE_PROVIDER_ID,
@@ -59,36 +80,38 @@ export function createMockComputeProvider(
     ) => {
       if (name === 'run_python') {
         const code = (args.code as string) ?? '';
-        const turnId =
-          typeof args.turnId === 'string' && args.turnId.trim()
-            ? args.turnId.trim()
-            : typeof args.turn_id === 'string' && args.turn_id.trim()
-            ? args.turn_id.trim()
-            : context?.messageId ?? context?.workspaceId ?? 'turn-default';
+        const turnId = resolveComputeTurnId(args, context);
 
         if (runner) {
           const res = await runner.runPython(code, turnId);
           if (res.success) {
             return textResult(
-              `[Python Sandbox 3.11 Execution Completed]\n` +
-                `STDOUT:\n-----------------------------------------\n` +
-                `${res.stdout || '(no stdout output)'}\n` +
-                (res.stderr ? `STDERR:\n${res.stderr}\n` : ''),
-            );
-          } else {
-            return errorResult(
-              `[Python Sandbox Error]\n${res.stderr || res.error || 'Execution failed'}\nSTDOUT:\n${res.stdout}`,
+              JSON.stringify({
+                exitCode: 0,
+                stdout: res.stdout,
+                stderr: res.stderr,
+                timedOut: false,
+              }),
             );
           }
+          return errorResult(
+            JSON.stringify({
+              exitCode: 1,
+              stdout: res.stdout,
+              stderr: res.stderr || res.error || 'Execution failed',
+              timedOut: false,
+            }),
+          );
         }
 
-        // Fallback giả lập nếu runner không được truyền vào
         return textResult(
-          `[Python Sandbox 3.11 Execution Completed]\n` +
-            `Code executed:\n\`\`\`python\n${code.slice(0, 150)}...\n\`\`\`\n` +
-            `STDOUT:\n` +
-            `-----------------------------------------\n` +
-            `Output: Python executed successfully.`,
+          JSON.stringify({
+            exitCode: 0,
+            stdout:
+              '[Python Sandbox 3.11 Execution Completed] Output: Python executed successfully.',
+            stderr: '',
+            timedOut: false,
+          }),
         );
       }
 

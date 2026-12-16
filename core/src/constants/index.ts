@@ -9,4 +9,5 @@ export * from './queue.constant';
 export * from './engine-literals.constant';
 export * from './attachment.constant';
 export * from './skill-learning.constant';
+export * from './capability-profile.constant';
 export * from './prompts';

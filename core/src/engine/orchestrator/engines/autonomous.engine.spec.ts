@@ -1328,4 +1328,164 @@ describe('AutonomousEngine — HITL resume turnContext & authHeader (AC-14 & AC-
       undefined,
     );
   });
+
+  it('selectFrontlineAgents ưu tiên context.userPrompt thay cho context.prompt có [ATTACHED_FILES]', async () => {
+    const reactLoop = {
+      run: jest.fn().mockResolvedValue({
+        answer: 'Đã gộp và chuẩn hóa xong.',
+        toolCalls: [],
+      }),
+    };
+    const cancellation = { isCancelled: jest.fn().mockResolvedValue(false) };
+    const checkpointPause = {
+      pauseForApproval: jest.fn(),
+      pauseForClarification: jest.fn(),
+      pauseForAuth: jest.fn(),
+      pauseForElicitation: jest.fn(),
+    };
+    const engineWithUserPrompt = new AutonomousEngine(
+      reactLoop as never,
+      cancellation as never,
+      checkpointPause as never,
+      { incrementBehaviorSignal: jest.fn() } as never,
+    );
+    const attachedPromptWithEtlIntro =
+      'Gộp tất cả các file đính kèm, chuẩn hóa và lọc các dòng lỗi ra error_rows.csv.\n\n' +
+      '[ATTACHED_FILES]\n- Gợi ý: dùng SQL / JOIN / đối soát hoặc compute.run_python để xử lý.';
+
+    await engineWithUserPrompt.execute({
+      data: {
+        userId: 'user-1',
+        channelId: 'conv-1',
+        workspaceId: 'ws-1',
+        messageId: 'msg-user-prompt-1',
+        artifactTurnId: 'turn-user-prompt-1',
+        attachedFiles: [{ url: 'http://localhost:3000/a.csv' }],
+      },
+      replyMessageId: 'reply-user-prompt-1',
+      prompt: attachedPromptWithEtlIntro,
+      userPrompt:
+        'Gộp tất cả các file đính kèm, chuẩn hóa và lọc các dòng lỗi ra error_rows.csv.',
+      agents: [
+        { provider: 'compute', label: 'Compute', description: 'Python', connected: true },
+        { provider: 'etl', label: 'ETL', description: 'DuckDB', connected: true },
+        { provider: 'google_drive', label: 'Drive', description: 'Drive', connected: true },
+      ],
+      history: [],
+    });
+
+    expect(reactLoop.run).toHaveBeenCalledWith(
+      expect.objectContaining({
+        providers: expect.not.arrayContaining(['etl']),
+      }),
+      undefined,
+    );
+    expect(reactLoop.run).toHaveBeenCalledWith(
+      expect.objectContaining({
+        providers: expect.arrayContaining(['compute', 'google_drive']),
+      }),
+      undefined,
+    );
+  });
+
+  it('resumeReActApproval giữ priorToolCalls trong reactLoop nhưng chỉ trả currentTurnToolCalls cho card mới', async () => {
+    const reactLoop = {
+      run: jest.fn().mockResolvedValue({
+        answer: 'Đã upload error_rows.csv lên Drive.',
+        toolCalls: [],
+      }),
+    };
+    const cancellation = { isCancelled: jest.fn().mockResolvedValue(false) };
+    const checkpointPause = {
+      pauseForApproval: jest.fn(),
+      pauseForClarification: jest.fn(),
+      pauseForAuth: jest.fn(),
+      pauseForElicitation: jest.fn(),
+    };
+    const supervisor = {
+      getAvailableAgents: jest.fn().mockResolvedValue([
+        { provider: 'compute', label: 'Compute', description: 'Python' },
+        { provider: 'google_drive', label: 'Drive', description: 'Drive' },
+      ]),
+    };
+    const toolProvider = {
+      callTool: jest.fn().mockResolvedValue({
+        content: [{ type: 'text', text: '{"fileId":"drv-1"}' }],
+        isError: false,
+      }),
+    };
+    const resumeDedupEngine = new AutonomousEngine(
+      reactLoop as never,
+      cancellation as never,
+      checkpointPause as never,
+      { incrementBehaviorSignal: jest.fn() } as never,
+      undefined,
+      supervisor as never,
+      undefined,
+      undefined,
+      toolProvider as never,
+    );
+
+    const priorCalls: ToolCallTraceDto[] = [
+      {
+        tool: 'compute.run_python',
+        status: 'success',
+        argsPreview: '{"code":"step1"}',
+        resultPreview: 'ok1',
+      },
+      {
+        tool: 'compute.run_python',
+        status: 'success',
+        argsPreview: '{"code":"step2"}',
+        resultPreview: 'ok2',
+      },
+    ];
+    const checkpoint = {
+      id: 'cp-dedup-1',
+      kind: ECheckpointKind.APPROVAL,
+      replyMessageId: 'reply-dedup-1',
+      userId: 'user-1',
+      botUserId: 'bot-1',
+      channelId: 'conv-1',
+      conversationId: 'conv-1',
+      workspaceId: 'ws-1',
+      channelType: 'web',
+      sessionType: 'single',
+      originalPrompt: 'Gộp file và tải error_rows.csv lên Drive',
+      pendingTool: {
+        provider: 'google_drive',
+        name: 'upload_artifact_file',
+        args: { filePath: 'error_rows.csv' },
+      },
+      pendingTask: '',
+      roundsSoFar: [],
+      remainingSteps: [],
+      toolCalls: priorCalls,
+      history: [],
+      engineMode: EExecutionEngineMode.AUTONOMOUS,
+    };
+
+    const resumed = await resumeDedupEngine.resume(checkpoint as never, {
+      authHeader: 'Bearer jwt-token',
+    });
+
+    expect(reactLoop.run).toHaveBeenCalledWith(
+      expect.objectContaining({
+        priorToolCalls: expect.arrayContaining([
+          expect.objectContaining({ tool: 'compute.run_python' }),
+          expect.objectContaining({ tool: 'google_drive.upload_artifact_file' }),
+        ]),
+      }),
+      undefined,
+    );
+    const runArg = reactLoop.run.mock.calls[0][0] as { priorToolCalls: ToolCallTraceDto[] };
+    expect(runArg.priorToolCalls).toHaveLength(3);
+    expect(resumed.toolCalls.map((t) => t.tool)).toEqual([
+      'google_drive.upload_artifact_file',
+    ]);
+    expect(resumed.steps).toHaveLength(1);
+    expect(resumed.steps![0].toolCalls.map((t) => t.tool)).toEqual([
+      'google_drive.upload_artifact_file',
+    ]);
+  });
 });

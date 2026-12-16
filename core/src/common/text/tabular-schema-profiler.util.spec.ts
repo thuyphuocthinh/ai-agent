@@ -1,6 +1,8 @@
 import * as zlib from 'node:zlib';
 import {
+  deriveDuckDbTableNames,
   profileTabularFile,
+  profileTabularFileAsync,
   resolveTabularFormat,
 } from './tabular-schema-profiler.util';
 
@@ -87,6 +89,60 @@ function buildInMemoryZip(files: Record<string, string>): Buffer {
   return Buffer.concat([...localChunks, cdBuffer, eocd]);
 }
 
+function buildDataDescriptorZip(files: Record<string, string>): Buffer {
+  const localChunks: Buffer[] = [];
+  const cdChunks: Buffer[] = [];
+  let offset = 0;
+
+  for (const [name, content] of Object.entries(files)) {
+    const nameBuf = Buffer.from(name, 'utf8');
+    const rawBuf = Buffer.from(content, 'utf8');
+    const compressedBuf = zlib.deflateRawSync(rawBuf);
+    const crc = crc32(rawBuf);
+
+    const localHeader = Buffer.alloc(30 + nameBuf.length);
+    localHeader.writeUInt32LE(0x04034b50, 0);
+    localHeader.writeUInt16LE(20, 4);
+    localHeader.writeUInt16LE(0x08, 6);
+    localHeader.writeUInt16LE(8, 8);
+    localHeader.writeUInt16LE(nameBuf.length, 26);
+    nameBuf.copy(localHeader, 30);
+
+    const descriptor = Buffer.alloc(16);
+    descriptor.writeUInt32LE(0x08074b50, 0);
+    descriptor.writeUInt32LE(crc, 4);
+    descriptor.writeUInt32LE(compressedBuf.length, 8);
+    descriptor.writeUInt32LE(rawBuf.length, 12);
+
+    const cdEntry = Buffer.alloc(46 + nameBuf.length);
+    cdEntry.writeUInt32LE(0x02014b50, 0);
+    cdEntry.writeUInt16LE(20, 4);
+    cdEntry.writeUInt16LE(20, 6);
+    cdEntry.writeUInt16LE(0x08, 8);
+    cdEntry.writeUInt16LE(8, 10);
+    cdEntry.writeUInt32LE(crc, 16);
+    cdEntry.writeUInt32LE(0, 20);
+    cdEntry.writeUInt32LE(rawBuf.length, 24);
+    cdEntry.writeUInt16LE(nameBuf.length, 28);
+    cdEntry.writeUInt32LE(offset, 42);
+    nameBuf.copy(cdEntry, 46);
+
+    localChunks.push(localHeader, compressedBuf, descriptor);
+    cdChunks.push(cdEntry);
+    offset += localHeader.length + compressedBuf.length + descriptor.length;
+  }
+
+  const cdBuffer = Buffer.concat(cdChunks);
+  const eocd = Buffer.alloc(22);
+  const totalFiles = Object.keys(files).length;
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(totalFiles, 8);
+  eocd.writeUInt16LE(totalFiles, 10);
+  eocd.writeUInt32LE(cdBuffer.length, 12);
+  eocd.writeUInt32LE(offset, 16);
+  return Buffer.concat([...localChunks, cdBuffer, eocd]);
+}
+
 describe('tabular-schema-profiler.util', () => {
   it('resolves supported tabular formats cleanly', () => {
     expect(resolveTabularFormat('orders.csv', 'application/octet-stream')).toBe('csv');
@@ -112,6 +168,7 @@ describe('tabular-schema-profiler.util', () => {
       format: 'csv',
       columns: ['order_id', 'customer', 'amount'],
       rowCount: 4,
+      sqlTables: ['orders'],
       sampleRows: [
         ['DH01', 'Nguyen, An', '100000'],
         ['DH02', 'Le, Binh', '200000'],
@@ -128,6 +185,7 @@ describe('tabular-schema-profiler.util', () => {
       format: 'tsv',
       columns: ['sku', 'qty', 'price'],
       rowCount: 1,
+      sqlTables: ['stock'],
       sampleRows: [['SKU-1', '5', '12000']],
     });
   });
@@ -158,6 +216,7 @@ describe('tabular-schema-profiler.util', () => {
       sheetNames: ['DoanhThu', 'TongHop'],
       columns: ['ma_don', 'khach_hang', 'tong_tien'],
       rowCount: 2,
+      sqlTables: ['doanh_thu__DoanhThu', 'doanh_thu__TongHop'],
       sampleRows: [
         ['DH-101', 'Cong ty A', '500000'],
         ['DH-102', 'Cong ty B', '750000'],
@@ -181,5 +240,108 @@ describe('tabular-schema-profiler.util', () => {
 
   it('returns undefined for non-tabular files', () => {
     expect(profileTabularFile('receipt.png', 'image/png', Buffer.from([1, 2, 3]))).toBeUndefined();
+  });
+
+  it('profiles semicolon CSV with BOM, banner rows, multiline quotes, and leading zeros', () => {
+    const csv = Buffer.from(
+      '\uFEFFBẢNG KÊ ỦY NHIỆM CHI ERP\n' +
+        '"Ghi chú: file ERP xuất ;"\n' +
+        'voucher_id;bank_account;note\n' +
+        'UNC-01;0011004120002;"Dòng 1\nDòng 2"\n' +
+        'UNC-02;9704366801230001;OK\n',
+      'utf8',
+    );
+    const summary = profileTabularFile('erp.csv', 'text/csv', csv, 3);
+
+    expect(summary).toEqual({
+      format: 'csv',
+      detectedDelimiter: ';',
+      headerRowIndex: 2,
+      columns: ['voucher_id', 'bank_account', 'note'],
+      rowCount: 2,
+      sqlTables: ['erp'],
+      sampleRows: [
+        ['UNC-01', '0011004120002', 'Dòng 1\nDòng 2'],
+        ['UNC-02', '9704366801230001', 'OK'],
+      ],
+    });
+  });
+
+  it('profiles multi-sheet .xlsx via workbook.xml.rels and aligns sparse r="C..." cells asynchronously', async () => {
+    const xlsxBuffer = buildInMemoryZip({
+      'xl/workbook.xml':
+        '<workbook><sheets>' +
+        '<sheet name="Orders_Raw" sheetId="1" r:id="rId1"/>' +
+        '<sheet name="Returns" sheetId="2" r:id="rId2"/>' +
+        '</sheets></workbook>',
+      'xl/_rels/workbook.xml.rels':
+        '<Relationships>' +
+        '<Relationship Id="rId1" Target="worksheets/sheet_orders.xml"/>' +
+        '<Relationship Id="rId2" Target="worksheets/sheet_returns.xml"/>' +
+        '</Relationships>',
+      'xl/worksheets/sheet_orders.xml':
+        '<worksheet><sheetData>' +
+        '<row r="1"><c r="A1" t="inlineStr"><is><t>BANNER TITLE</t></is></c></row>' +
+        '<row r="2"><c r="A2" t="inlineStr"><is><t>order_id</t></is></c><c r="B2" t="inlineStr"><is><t>sku</t></is></c><c r="C2" t="inlineStr"><is><t>qty</t></is></c></row>' +
+        '<row r="3"><c r="A3" t="inlineStr"><is><t>DH-1</t></is></c><c r="C3"><v>5</v></c></row>' +
+        '</sheetData></worksheet>',
+      'xl/worksheets/sheet_returns.xml':
+        '<worksheet><sheetData>' +
+        '<row r="1"><c r="A1" t="inlineStr"><is><t>order_id</t></is></c><c r="B1" t="inlineStr"><is><t>reason</t></is></c></row>' +
+        '<row r="2"><c r="A2" t="inlineStr"><is><t>DH-9</t></is></c><c r="B2" t="inlineStr"><is><t>Hủy</t></is></c></row>' +
+        '</sheetData></worksheet>',
+    });
+
+    const summary = await profileTabularFileAsync(
+      'multi.xlsx',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      xlsxBuffer,
+      2,
+    );
+
+    expect(summary).toBeDefined();
+    if (!summary) return;
+    expect(summary.headerRowIndex).toBe(1);
+    expect(summary.columns).toEqual(['order_id', 'sku', 'qty']);
+    expect(summary.sampleRows).toEqual([['DH-1', '', '5']]);
+    expect(summary.sheetSchemas).toHaveLength(2);
+    expect(summary.sheetSchemas?.[1]).toMatchObject({
+      sheetName: 'Returns',
+      columns: ['order_id', 'reason'],
+      rowCount: 1,
+    });
+  });
+
+  it('extracts .xlsx entries compressed with Bit 3 Data Descriptor (compressedSize === 0)', async () => {
+    const zipBuffer = buildDataDescriptorZip({
+      'xl/workbook.xml':
+        '<workbook><sheets><sheet name="SheetA" sheetId="1" r:id="rId1"/></sheets></workbook>',
+      'xl/worksheets/sheet1.xml':
+        '<worksheet><sheetData>' +
+        '<row r="1"><c r="A1" t="inlineStr"><is><t>col_a</t></is></c><c r="B1" t="inlineStr"><is><t>col_b</t></is></c></row>' +
+        '<row r="2"><c r="A2"><v>10</v></c><c r="B2"><v>20</v></c></row>' +
+        '</sheetData></worksheet>',
+    });
+
+    const summary = await profileTabularFileAsync('streamed.xlsx', '', zipBuffer, 2);
+    expect(summary).toBeDefined();
+    if (!summary) return;
+    expect(summary.columns).toEqual(['col_a', 'col_b']);
+    expect(summary.sampleRows).toEqual([['10', '20']]);
+  });
+
+  it('derives DuckDB table names matching Rust loader for digit-prefixed UUIDs and multi-sheet files', () => {
+    expect(deriveDuckDbTableNames('5a081dfe-2b25-44b6-be53-dca2ef7f09a5.csv')).toEqual([
+      't_5a081dfe_2b25_44b6_be53_dca2ef7f09a5',
+    ]);
+    expect(
+      deriveDuckDbTableNames('enterprise_orders_2500_dirty.xlsx', [
+        'Orders_Raw',
+        'Returns Adjustment',
+      ]),
+    ).toEqual([
+      'enterprise_orders_2500_dirty__Orders_Raw',
+      'enterprise_orders_2500_dirty__Returns_Adjustment',
+    ]);
   });
 });

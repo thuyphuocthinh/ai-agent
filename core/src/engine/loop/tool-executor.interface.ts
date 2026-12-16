@@ -7,6 +7,7 @@ import { MemoryManagerService } from '../../memory/memory-manager.service';
 import { ToolRepeatGuard } from './guards/tool-repeat-guard';
 import { InsertAccumulator } from './guards/insert-accumulator';
 import { ToolRiskGate } from './guards/tool-risk-gate';
+import type { IToolExecutionGuard } from '../../contracts/engine/tool-execution-guard.interface';
 import { ActionAuditService } from '../../security';
 
 export interface ToolCallExecutorOptions {
@@ -27,6 +28,7 @@ export interface ToolCallExecutorDeps {
   repeatGuard: ToolRepeatGuard;
   insertAccumulator: InsertAccumulator;
   riskGate: ToolRiskGate;
+  guards?: readonly IToolExecutionGuard[];
   actionAudit?: ActionAuditService;
   tmpManager?: IArtifactTmpManager;
   conversationArtifactStore?: IConversationArtifactStore;

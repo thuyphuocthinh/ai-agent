@@ -1,11 +1,23 @@
 export type TabularFileFormat = 'csv' | 'tsv' | 'xlsx' | 'xls' | 'other';
 
+export interface TabularSheetSchemaSummary {
+  sheetName: string;
+  columns: string[];
+  rowCount: number;
+  sampleRows: string[][];
+  headerRowIndex?: number;
+}
+
 export interface TabularFileSchemaSummary {
   format: TabularFileFormat;
   sheetNames?: string[];
+  sheetSchemas?: TabularSheetSchemaSummary[];
+  detectedDelimiter?: string;
+  headerRowIndex?: number;
   columns?: string[];
   rowCount?: number;
   sampleRows?: string[][];
+  sqlTables?: string[];
   parseWarning?: string;
 }
 
@@ -23,5 +35,20 @@ export interface TurnBatchManifest {
   generatedAt: string;
   totalFiles: number;
   totalBytes: number;
+  omittedFileCount?: number;
+  warning?: string;
   files: TurnBatchManifestEntry[];
+}
+
+export interface ZipEntrySlice {
+  entryName: string;
+  method: number;
+  compressedSlice: Buffer;
+}
+
+export interface StagedFileWritePlan {
+  originalName: string;
+  safeFilename: string;
+  buffer: Buffer;
+  mimeType: string;
 }

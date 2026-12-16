@@ -69,6 +69,8 @@ export interface EngineExecutionContext {
   data: IProcessAiTriggerJobData;
   replyMessageId: string;
   prompt: string;
+  /** Prompt gốc của user trước khi ghép block hệ thống ([ATTACHED_FILES], follow-up...), dùng cho intent routing. */
+  userPrompt?: string;
   agents: AvailableAgentDto[];
   history: ChatHistoryTurnDto[];
   contextSummary?: string;

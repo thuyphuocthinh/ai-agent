@@ -60,10 +60,15 @@ export const AGENT_REGISTRY: Record<string, AgentRegistryEntry> = {
     label: 'Python Compute',
     endpoint: process.env.AGENT_COMPUTE_URL,
   },
+  etl: {
+    label: 'Declarative ETL (DuckDB)',
+    endpoint: process.env.AGENT_ETL_URL,
+  },
 };
 
 if (process.env.MOCK_TOOLS === 'true') {
   for (const id of Object.keys(AGENT_REGISTRY)) {
+    if (id === 'etl') continue;
     AGENT_REGISTRY[id].endpoint ??= `mock://${id}`;
   }
 }

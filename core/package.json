@@ -19,7 +19,8 @@
     "prisma:push": "prisma db push --schema=prisma/schema.prisma",
     "key:generate": "ts-node -r tsconfig-paths/register src/security/crypto/generate-receipt-keys.ts",
     "seed:skills": "node scripts/seed-skills.js",
-    "skill:eval": "ts-node -r tsconfig-paths/register scripts/skill-match-eval.ts"
+    "skill:eval": "ts-node -r tsconfig-paths/register scripts/skill-match-eval.ts",
+    "etl:eval": "ts-node -r tsconfig-paths/register scripts/etl-eval.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.109.1",

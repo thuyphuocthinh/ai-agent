@@ -5,6 +5,7 @@ export const DEFAULT_MCP_MAX_RETRIES = 3;
 
 const HEAVY_IO_MCP_PROVIDERS: ReadonlySet<string> = new Set([
   'compute',
+  'etl',
   'google_sheets',
   'google_drive',
 ]);

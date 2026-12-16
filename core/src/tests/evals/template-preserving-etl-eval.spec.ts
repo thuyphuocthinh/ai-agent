@@ -20,7 +20,7 @@ describe('Template-Preserving ETL & Large Data Offloading - End-to-End Evaluatio
   let batchUpdateTool: GoogleSheetsBatchUpdateTool;
   let dockerRunner: DockerPythonSandboxRunner;
 
-  const testBaseDir = path.resolve('./.tmp/artifacts', `test-etl-eval-${Date.now()}`);
+  const testBaseDir = path.join(os.tmpdir(), `test-etl-eval-${Date.now()}`);
   const turnId = 'turn-eval-etl-888';
 
   beforeAll(() => {
