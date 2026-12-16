@@ -1,5 +1,6 @@
 mod exporter;
 mod loader;
+pub mod macros;
 
 use std::fmt;
 use std::path::Path;

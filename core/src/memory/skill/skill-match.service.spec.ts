@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import { SkillMatchService } from './skill-match.service';
 import { SkillCatalogService } from './skill-catalog.service';
 import { OpenAiEmbeddingProvider } from '../../infrastructure/embedding/openai-embedding.provider';
@@ -275,33 +276,80 @@ describe('SkillMatchService', () => {
     });
   });
 
-  describe('failures (AC-12)', () => {
-    it('rejects when the embedding call fails so the caller can fall back to the catalog', async () => {
-      mockCatalog.listVisibleActive.mockResolvedValue([buildSkill()]);
-      mockEmbedding.embed.mockRejectedValue(new Error('no api key'));
+  describe('offline fallback (AC-23)', () => {
+    it('falls back to offline keyword matching when embedding throws', async () => {
+      const warnSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+      const target = buildSkill({
+        slug: 'excel-reconcile',
+        name: 'Đối soát công nợ Excel',
+        tags: ['excel', 'reconcile'],
+        instructions: 'NỘI DUNG BÍ MẬT KHÔNG ĐƯỢC LOG',
+        metadata: { triggers: ['đối soát công nợ'] },
+      });
+      const other = buildSkill({
+        id: 'skill-2',
+        slug: 'git-ops',
+        name: 'Quản lý Git',
+        tags: ['github'],
+      });
+      mockCatalog.listVisibleActive.mockResolvedValue([other, target]);
+      mockEmbedding.embed.mockRejectedValue(new Error('429 quota exceeded'));
 
-      await expect(service.match('x')).rejects.toThrow('no api key');
+      const matches = await service.match('Hãy đối soát công nợ từ file Excel');
+
+      expect(matches).toHaveLength(1);
+      expect(matches[0].skill.slug).toBe('excel-reconcile');
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      const logged = String(warnSpy.mock.calls[0][0]);
+      expect(logged).toContain('excel-reconcile');
+      expect(logged).not.toContain('NỘI DUNG BÍ MẬT');
+      warnSpy.mockRestore();
     });
 
-    it('rejects when the embedding call exceeds SKILL_AUTOLOAD_TIMEOUT_MS', async () => {
+    it('falls back to offline keyword matching on timeout or vector count mismatch and returns [] for unrelated prompts', async () => {
       process.env.SKILL_AUTOLOAD_TIMEOUT_MS = '20';
-      mockCatalog.listVisibleActive.mockResolvedValue([buildSkill()]);
+      const target = buildSkill({
+        slug: 'excel-reconcile',
+        name: 'Đối soát Excel',
+        tags: ['excel'],
+        metadata: { triggers: ['đối soát công nợ'] },
+      });
+      mockCatalog.listVisibleActive.mockResolvedValue([target]);
       mockEmbedding.embed.mockImplementation(() => new Promise(() => undefined));
 
-      await expect(service.match('x')).rejects.toThrow('timed out after 20ms');
+      await expect(service.match('2 cộng 2 bằng mấy?')).resolves.toEqual([]);
+
+      mockEmbedding.embed.mockResolvedValue([PROMPT_VECTOR]);
+      await expect(service.match('x')).resolves.toEqual([]);
     });
 
-    it('rejects when the provider returns the wrong number of vectors', async () => {
-      mockCatalog.listVisibleActive.mockResolvedValue([buildSkill()]);
-      mockEmbedding.embed.mockResolvedValue([PROMPT_VECTOR]);
+    it('respects SKILL_AUTOLOAD_MAX_SKILLS and SKILL_AUTOLOAD_MIN_SCORE in offline mode', async () => {
+      process.env.SKILL_AUTOLOAD_MAX_SKILLS = '1';
+      process.env.SKILL_AUTOLOAD_MIN_SCORE = '0.7';
+      const s1 = buildSkill({
+        id: 's1',
+        slug: 'reconcile-debt',
+        name: 'Đối soát công nợ',
+        metadata: { triggers: ['đối soát công nợ'] },
+      });
+      const s2 = buildSkill({
+        id: 's2',
+        slug: 'reconcile-bank',
+        name: 'Đối soát sao kê ngân hàng',
+        metadata: { triggers: ['đối soát sao kê ngân hàng'] },
+      });
+      mockCatalog.listVisibleActive.mockResolvedValue([s1, s2]);
+      mockEmbedding.embed.mockRejectedValue(new Error('network timeout'));
 
-      await expect(service.match('x')).rejects.toThrow('vector');
+      const matches = await service.match('đối soát sao kê ngân hàng và đối soát công nợ');
+      expect(matches).toHaveLength(1);
+      expect(matches[0].skill.id).toBe('s2');
     });
 
     it('does not cache anything when the embedding call failed', async () => {
       mockCatalog.listVisibleActive.mockResolvedValue([buildSkill({ name: 'Alpha' })]);
       mockEmbedding.embed.mockRejectedValueOnce(new Error('boom'));
-      await expect(service.match('x')).rejects.toThrow('boom');
+      await expect(service.match('x')).resolves.toEqual([]);
 
       embedWith({ Alpha: 0.7 });
       await service.match('y');

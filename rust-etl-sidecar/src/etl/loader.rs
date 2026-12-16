@@ -7,6 +7,7 @@ use calamine::{open_workbook_auto, Reader};
 use duckdb::{appender_params_from_iter, Connection};
 use serde_json::{Map, Value};
 
+use crate::merged_cells::{extract_merge_regions, forward_fill_merged_grid, MergeFillOptions};
 use crate::sandbox_path::{resolve_turn_dir, resolve_turn_file};
 use crate::tabular_detect::{
     detect_best_delimiter_from_file, detect_format, detect_header_row_index, format_calamine_cell,
@@ -23,6 +24,7 @@ pub(crate) fn open_sandboxed_connection(
     explicit_files: Option<&[String]>,
 ) -> Result<(Connection, Vec<String>), EtlError> {
     let conn = Connection::open_in_memory().map_err(|e| EtlError::SqlExecution(e.to_string()))?;
+    super::macros::register_normalization_macros(&conn)?;
     conn.execute_batch("SET enable_external_access = false; SET lock_configuration = true;")
         .map_err(|e| EtlError::SqlExecution(e.to_string()))?;
 
@@ -161,14 +163,9 @@ fn load_workbook_tables(
     let mut loaded = Vec::new();
 
     for sheet in sheet_names {
-        let Ok(range) = workbook.worksheet_range(&sheet) else {
+        let Some(rows) = extract_merged_sheet_rows(&mut workbook, &sheet) else {
             continue;
         };
-        let rows: Vec<Vec<String>> = range
-            .rows()
-            .map(|r| r.iter().map(format_calamine_cell).collect::<Vec<_>>())
-            .filter(|r| r.iter().any(|c| !c.is_empty()))
-            .collect();
         let raw_name = if multi_sheet {
             format!("{stem}__{sheet}")
         } else {
@@ -180,6 +177,35 @@ fn load_workbook_tables(
         }
     }
     Ok(loaded)
+}
+
+fn extract_merged_sheet_rows<R: std::io::Read + std::io::Seek>(
+    workbook: &mut calamine::Sheets<R>,
+    sheet_name: &str,
+) -> Option<Vec<Vec<String>>> {
+    let regions = extract_merge_regions(workbook, sheet_name);
+    let range = workbook.worksheet_range(sheet_name).ok()?;
+    let origin = range
+        .start()
+        .map(|(r, c)| (r as usize, c as usize))
+        .unwrap_or((0, 0));
+    let mut rows: Vec<Vec<String>> = range
+        .rows()
+        .map(|r| r.iter().map(format_calamine_cell).collect())
+        .collect();
+    if !regions.is_empty() && !rows.is_empty() {
+        let header_idx = detect_header_row_index(&rows);
+        forward_fill_merged_grid(
+            &mut rows,
+            &regions,
+            MergeFillOptions {
+                origin,
+                min_row: origin.0 + header_idx + 1,
+            },
+        );
+    }
+    rows.retain(|r| r.iter().any(|c| !c.is_empty()));
+    Some(rows)
 }
 
 fn load_json_table(

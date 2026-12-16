@@ -39,13 +39,21 @@ impl TempTurn {
     }
 
     fn copy_from_data(&self, filename: &str) -> bool {
-        let src = Path::new("../data").join(filename);
+        let src = resolve_data_dir().join(filename);
         if !src.exists() {
             return false;
         }
         fs::copy(src, self.turn_dir().join(filename)).unwrap();
         true
     }
+}
+
+fn resolve_data_dir() -> PathBuf {
+    let files_dir = Path::new("../data/files");
+    if files_dir.exists() {
+        return files_dir.to_path_buf();
+    }
+    PathBuf::from("../data")
 }
 
 impl Drop for TempTurn {
@@ -63,8 +71,8 @@ fn default_profile_opts() -> ProfileOptions {
 
 #[test]
 fn profiles_all_seven_real_dirty_datasets_from_data_dir() {
-    let data_dir = Path::new("../data");
-    if !data_dir.exists() {
+    let data_dir = resolve_data_dir();
+    if !data_dir.join("erp_semicolon_bom_accounts_800.csv").exists() {
         return;
     }
 
@@ -408,18 +416,19 @@ fn profiles_digit_prefixed_uuid_and_transforms_via_reported_sql_tables() {
     let erp_name = "786618b5-4bbe-491c-b75c-b08fe244b578.csv";
     let hr_name = "3c870829-5489-4743-89fe-431f7fc44ecd.csv";
 
+    let data_dir = resolve_data_dir();
     fs::copy(
-        Path::new("../data").join("accounting_invoices_1800_dirty.csv"),
+        data_dir.join("accounting_invoices_1800_dirty.csv"),
         turn.turn_dir().join(inv_name),
     )
     .unwrap();
     fs::copy(
-        Path::new("../data").join("erp_semicolon_bom_accounts_800.csv"),
+        data_dir.join("erp_semicolon_bom_accounts_800.csv"),
         turn.turn_dir().join(erp_name),
     )
     .unwrap();
     fs::copy(
-        Path::new("../data").join("hr_timesheet_raw_2000.csv"),
+        data_dir.join("hr_timesheet_raw_2000.csv"),
         turn.turn_dir().join(hr_name),
     )
     .unwrap();
@@ -475,4 +484,114 @@ fn profiles_digit_prefixed_uuid_and_transforms_via_reported_sql_tables() {
     assert!(err_csv.contains(inv_name));
     assert!(err_csv.contains(hr_name));
     assert!(turn.turn_dir().join("transformed_matrix.json").exists());
+}
+
+fn crc32_ieee(bytes: &[u8]) -> u32 {
+    let mut crc = 0xFFFF_FFFFu32;
+    for &b in bytes {
+        crc ^= u32::from(b);
+        for _ in 0..8 {
+            let mask = (crc & 1).wrapping_neg();
+            crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
+        }
+    }
+    !crc
+}
+
+fn build_stored_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut archive = Vec::new();
+    let mut central = Vec::new();
+    for &(name, data) in entries {
+        let offset = archive.len() as u32;
+        let crc = crc32_ieee(data);
+        let size = data.len() as u32;
+        let nlen = name.len() as u16;
+        archive.extend_from_slice(&[0x50, 0x4B, 0x03, 0x04, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        archive.extend_from_slice(&crc.to_le_bytes());
+        archive.extend_from_slice(&size.to_le_bytes());
+        archive.extend_from_slice(&size.to_le_bytes());
+        archive.extend_from_slice(&nlen.to_le_bytes());
+        archive.extend_from_slice(&0u16.to_le_bytes());
+        archive.extend_from_slice(name.as_bytes());
+        archive.extend_from_slice(data);
+
+        central.extend_from_slice(&[0x50, 0x4B, 0x01, 0x02, 20, 0, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        central.extend_from_slice(&crc.to_le_bytes());
+        central.extend_from_slice(&size.to_le_bytes());
+        central.extend_from_slice(&size.to_le_bytes());
+        central.extend_from_slice(&nlen.to_le_bytes());
+        central.extend_from_slice(&[0; 12]);
+        central.extend_from_slice(&offset.to_le_bytes());
+        central.extend_from_slice(name.as_bytes());
+    }
+    let cd_offset = archive.len() as u32;
+    let cd_size = central.len() as u32;
+    let count = entries.len() as u16;
+    archive.extend_from_slice(&central);
+    archive.extend_from_slice(&[0x50, 0x4B, 0x05, 0x06, 0, 0, 0, 0]);
+    archive.extend_from_slice(&count.to_le_bytes());
+    archive.extend_from_slice(&count.to_le_bytes());
+    archive.extend_from_slice(&cd_size.to_le_bytes());
+    archive.extend_from_slice(&cd_offset.to_le_bytes());
+    archive.extend_from_slice(&0u16.to_le_bytes());
+    archive
+}
+
+fn build_merged_xlsx_bytes() -> Vec<u8> {
+    let ct = r#"<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>"#;
+    let rels = r#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>"#;
+    let wb = r#"<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="CongNo" sheetId="1" r:id="rId1"/></sheets></workbook>"#;
+    let wb_rels = r#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>"#;
+    let sheet = r#"<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>BAO CAO CONG NO</t></is></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>ngay</t></is></c><c r="B2" t="inlineStr"><is><t>doi_tac</t></is></c><c r="C2" t="inlineStr"><is><t>so_tien</t></is></c></row><row r="3"><c r="A3" t="inlineStr"><is><t>16/12/2026</t></is></c><c r="B3" t="inlineStr"><is><t>Công ty TNHH Thành Đạt</t></is></c><c r="C3" t="inlineStr"><is><t>480.000 đ</t></is></c></row><row r="4"><c r="B4" t="inlineStr"><is><t>CTY CP Thành Đạt</t></is></c><c r="C4" t="inlineStr"><is><t>(500,000)</t></is></c></row><row r="5"><c r="B5" t="inlineStr"><is><t>Đối tác mới</t></is></c><c r="C5" t="inlineStr"><is><t>invalid</t></is></c></row></sheetData><mergeCells count="2"><mergeCell ref="A1:C1"/><mergeCell ref="A3:A5"/></mergeCells></worksheet>"#;
+    build_stored_zip(&[
+        ("[Content_Types].xml", ct.as_bytes()),
+        ("_rels/.rels", rels.as_bytes()),
+        ("xl/workbook.xml", wb.as_bytes()),
+        ("xl/_rels/workbook.xml.rels", wb_rels.as_bytes()),
+        ("xl/worksheets/sheet1.xml", sheet.as_bytes()),
+    ])
+}
+
+#[test]
+fn profiles_and_transforms_merged_xlsx_with_duckdb_macros() -> Result<(), Box<dyn std::error::Error>>
+{
+    let turn = TempTurn::new("rust_merged_macros", "turn-merged-macros");
+    let xlsx_path = turn.turn_dir().join("cong_no_merge.xlsx");
+    fs::write(&xlsx_path, build_merged_xlsx_bytes())?;
+
+    let profile = profile_file(&xlsx_path, &default_profile_opts())?;
+    assert_eq!(profile.header_row_index, Some(1));
+    assert_eq!(profile.row_count, Some(3));
+    let samples = profile.sample_rows.unwrap_or_default();
+    assert_eq!(samples.len(), 3);
+    assert!(samples
+        .iter()
+        .all(|r| r.first().map(String::as_str) == Some("16/12/2026")));
+
+    let res = execute_transform(
+        &turn.base,
+        &EtlTransformRequest {
+            turn_id: turn.turn_id.clone(),
+            files: None,
+            sql: "SELECT CAST(parse_date_smart(ngay) AS VARCHAR) AS ngay_iso, \
+                  vn_norm_name(doi_tac) AS partner_key, parse_money_smart(so_tien) AS amt \
+                  FROM cong_no_merge WHERE COALESCE(parse_money_smart(so_tien), -1) >= 0"
+                .into(),
+            error_sql: Some(
+                "SELECT ngay, doi_tac, so_tien FROM cong_no_merge \
+                 WHERE COALESCE(parse_money_smart(so_tien), -1) < 0"
+                    .into(),
+            ),
+            output_mode: Some(OutputMode::Matrix2d),
+            target_columns: None,
+            protected_formula_columns: None,
+            source_file_label: None,
+        },
+    )?;
+    assert_eq!(res.row_count, 1);
+    assert_eq!(res.error_row_count, 2);
+    let matrix = fs::read_to_string(turn.turn_dir().join("transformed_matrix.json"))?;
+    assert!(matrix.contains("2026-12-16"));
+    assert!(matrix.contains("THANH DAT"));
+    Ok(())
 }

@@ -5,10 +5,11 @@
  * Chạy: `pnpm --filter @agent/core seed:skills` (cần DATABASE_URL và đã áp migration).
  */
 const { PrismaClient } = require('@prisma/client');
+const { DOMAIN_ETL_SKILLS } = require('./domain-etl-skills.data');
 
 const TENANT_ID = 'default';
 
-const SKILLS = [
+const BASE_SKILLS = [
   {
     slug: 'order-status-report',
     name: 'Thống kê đơn hàng và doanh thu',
@@ -324,6 +325,8 @@ Khi người dùng gửi ảnh hóa đơn/biên lai và yêu cầu ghi sổ Goog
   },
 ];
 
+const SKILLS = BASE_SKILLS.concat(DOMAIN_ETL_SKILLS);
+
 async function main() {
   const prisma = new PrismaClient();
   try {
@@ -335,6 +338,7 @@ async function main() {
       });
       console.log(`✔ ${saved.tenantId}/${saved.slug}`);
     }
+    console.log(`Tổng cộng ${SKILLS.length} skill đã được đồng bộ.`);
   } finally {
     await prisma.$disconnect();
   }

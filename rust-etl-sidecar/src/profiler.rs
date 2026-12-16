@@ -6,6 +6,9 @@ use std::path::Path;
 use calamine::{open_workbook_auto, Data, Reader};
 use serde::{Deserialize, Serialize};
 
+use crate::merged_cells::{
+    extract_merge_regions, forward_fill_merged_grid, MergeFillOptions, MergeRegion,
+};
 use crate::tabular_detect::{
     derive_duckdb_table_names, detect_best_delimiter_from_file, detect_format,
     detect_header_row_index, format_calamine_cell, strip_bom,
@@ -216,8 +219,15 @@ fn profile_workbook_file(
     let mut profiled = Vec::new();
 
     for name in sheet_names.iter().take(MAX_XLSX_SHEETS) {
+        let regions = extract_merge_regions(&mut workbook, name);
         if let Ok(range) = workbook.worksheet_range(name) {
-            profiled.push(summarize_sheet_range(name, &range, sample_limit, col_limit));
+            let (scan_rows, non_empty_total) = collect_profile_rows(&range, &regions, col_limit);
+            profiled.push(summarize_sheet_rows(
+                name,
+                &scan_rows,
+                non_empty_total,
+                sample_limit,
+            ));
         }
     }
 
@@ -248,21 +258,56 @@ fn profile_workbook_file(
     })
 }
 
-fn summarize_sheet_range(
+fn summarize_sheet_rows(
     sheet_name: &str,
-    range: &calamine::Range<Data>,
+    scan_rows: &[Vec<String>],
+    non_empty_total: usize,
     sample_limit: usize,
-    col_limit: usize,
 ) -> TabularSheetSchemaSummary {
+    let header_idx = detect_header_row_index(scan_rows);
+    TabularSheetSchemaSummary {
+        sheet_name: sheet_name.to_string(),
+        columns: extract_header_columns(scan_rows, header_idx),
+        row_count: non_empty_total.saturating_sub(header_idx + 1),
+        sample_rows: extract_sample_rows(scan_rows, header_idx, sample_limit),
+        header_row_index: (header_idx > 0).then_some(header_idx),
+    }
+}
+
+fn collect_profile_rows(
+    range: &calamine::Range<Data>,
+    regions: &[MergeRegion],
+    col_limit: usize,
+) -> (Vec<Vec<String>>, usize) {
+    let origin = range
+        .start()
+        .map(|(r, c)| (r as usize, c as usize))
+        .unwrap_or((0, 0));
+    let mut raw_rows: Vec<Vec<String>> = range
+        .rows()
+        .map(|row| {
+            row.iter()
+                .take(col_limit)
+                .map(format_calamine_cell)
+                .collect()
+        })
+        .collect();
+    if !regions.is_empty() && !raw_rows.is_empty() {
+        let header_idx = detect_header_row_index(&raw_rows);
+        forward_fill_merged_grid(
+            &mut raw_rows,
+            regions,
+            MergeFillOptions {
+                origin,
+                min_row: origin.0 + header_idx + 1,
+            },
+        );
+    }
+
     let mut scan_rows = Vec::new();
     let mut non_empty_total = 0usize;
-
-    for row in range.rows() {
-        let mut cells: Vec<String> = row
-            .iter()
-            .take(col_limit)
-            .map(|c| truncate_cell(&format_calamine_cell(c)))
-            .collect();
+    for row in raw_rows {
+        let mut cells: Vec<String> = row.into_iter().map(|c| truncate_cell(&c)).collect();
         trim_trailing_empty(&mut cells);
         if cells.iter().any(|c| !c.is_empty()) {
             non_empty_total += 1;
@@ -271,15 +316,7 @@ fn summarize_sheet_range(
             }
         }
     }
-
-    let header_idx = detect_header_row_index(&scan_rows);
-    TabularSheetSchemaSummary {
-        sheet_name: sheet_name.to_string(),
-        columns: extract_header_columns(&scan_rows, header_idx),
-        row_count: non_empty_total.saturating_sub(header_idx + 1),
-        sample_rows: extract_sample_rows(&scan_rows, header_idx, sample_limit),
-        header_row_index: (header_idx > 0).then_some(header_idx),
-    }
+    (scan_rows, non_empty_total)
 }
 
 fn extract_header_columns(rows: &[Vec<String>], header_idx: usize) -> Vec<String> {

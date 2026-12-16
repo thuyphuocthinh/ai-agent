@@ -87,7 +87,7 @@ describe('AgentRankingService', () => {
       );
     });
 
-    it('falls back to showing every agent when the embedding provider fails', async () => {
+    it('falls back to showing every agent when the embedding provider fails and nothing matches', async () => {
       const agents = buildAgents(
         ORCHESTRATION_CONSTANTS.MAX_AGENTS_BEFORE_RANKING + 1,
       );
@@ -96,6 +96,32 @@ describe('AgentRankingService', () => {
       const result = await service.rankAgentsForPrompt('câu hỏi', agents);
 
       expect(result).toEqual({ shown: agents, omittedCount: 0 });
+    });
+
+    it('filters relevant agents offline via keyword matching when embedding throws 429', async () => {
+      const agents: AvailableAgentDto[] = [
+        { provider: 'etl', label: 'ETL DuckDB', description: 'Xử lý bảng Excel, CSV và chuẩn hóa dữ liệu' },
+        { provider: 'google_drive', label: 'Google Drive', description: 'Tải lên và chia sẻ file trên Google Drive' },
+        { provider: 'github', label: 'GitHub', description: 'Quản lý repository và pull request' },
+        { provider: 'gmail', label: 'Gmail', description: 'Đọc và gửi thư điện tử' },
+        { provider: 'postgres', label: 'Postgres', description: 'Truy vấn cơ sở dữ liệu quan hệ' },
+        { provider: 'calendar', label: 'Google Calendar', description: 'Quản lý lịch biểu, nhắc nhở, sự kiện' },
+        { provider: 'notion', label: 'Notion', description: 'Ghi chú tài liệu workspace' },
+      ];
+      mockEmbeddingProvider.embed.mockRejectedValue(new Error('429 Too Many Requests'));
+
+      const result = await service.rankAgentsForPrompt(
+        'Tổng hợp file Excel rồi upload kết quả lên Google Drive và GitHub',
+        agents,
+        3,
+      );
+
+      const providers = result.shown.map((a) => a.provider);
+      expect(providers).toContain('etl');
+      expect(providers).toContain('google_drive');
+      expect(providers).toContain('github');
+      expect(providers).not.toContain('calendar');
+      expect(result.omittedCount).toBeGreaterThan(0);
     });
   });
 

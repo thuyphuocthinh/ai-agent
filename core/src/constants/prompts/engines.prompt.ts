@@ -46,7 +46,8 @@ export const ETL_DUCKDB_CAPABILITY_GUIDANCE = [
   '[ETL DUCKDB SQL — DÙNG CHO JOIN, ĐỐI SOÁT KHÓA, LỌC & AGGREGATION]:',
   '- Khi `[ATTACHED_FILES]` đã có `SqlTables`, `Columns` và `SampleRows`: KHÔNG gọi thừa `SHOW TABLES` hay `run_python` chỉ để đọc lại `manifest.json`.',
   '- Chọn ngay `etl.etl_query` / `etl.etl_transform` (tối đa 1–2 lần) khi tác vụ là **JOIN đa bảng theo khóa, đối soát chênh lệch, lọc điều kiện SQL, hoặc `GROUP BY` tổng hợp** trên `.csv`/`.tsv`/`.xlsx`/`.xls`/`.json` (SELECT thẳng từ `SqlTables`, KHÔNG dùng `read_csv_auto`). `etl.etl_transform` đã tự trả `rowCount`, `errorRowCount`, `sampleTransformed`, `errorBreakdownBySource`, `sampleErrors` trong `stdout`.',
-  '- KHÔNG cố ép SQL nếu phải gộp nhiều file khác hẳn schema kèm chuẩn hóa regex ngày/tiền/tên tiếng Việt đa định dạng — trường hợp đó dùng `compute.run_python` ngay từ bước 1.',
+  '- File `.xlsx`/`.xls` nạp vào DuckDB đã được tự động forward-fill ô merge (`merged_cells`). Khi cần chuẩn hóa tiền/ngày/tên đối tác, dùng ngay 3 macro sẵn có thay cho chuỗi `REPLACE()`/`REGEXP_REPLACE()` dài dòng: `parse_money_smart(col)` -> `DOUBLE` (hỗ trợ `480.000 đ`, `376,62`, `(500,000)`, trả `NULL` nếu lỗi), `parse_date_smart(col)` -> `DATE` (nhiều định dạng + serial Excel, trả `NULL` nếu ngày sai như `31/02/2026`), `vn_norm_name(col)` -> tên in hoa bỏ dấu & bỏ `CTY`/`TNHH`/`CP` để JOIN mờ.',
+  '- Chỉ chuyển sang `compute.run_python` khi logic vượt ngoài SQL thuần (như tách/gộp nhiều file khác hẳn schema với UNPIVOT phức tạp hoặc cần gọi IPC đọc nguồn ngoài).',
 ].join('\n');
 
 export const COMPUTE_PYTHON_CAPABILITY_GUIDANCE = [

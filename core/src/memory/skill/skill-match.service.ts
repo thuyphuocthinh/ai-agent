@@ -1,4 +1,4 @@
-import { Injectable, Optional } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { CachedService } from '../../infrastructure/redis/cached.service';
 import { CACHE } from '../../constants/cache.constant';
 import { traceable } from 'langsmith/traceable';
@@ -13,8 +13,12 @@ import {
 } from '../../contracts/skill/skill-matcher.interface';
 import { attachEmbeddingCostMetadata } from '../../common/text/llm-cost.util';
 import { cosineSimilarity } from '../../common/cosine-similarity.util';
-import { readSkillAutoloadConfig } from '../../common/skill-autoload.config';
+import {
+  readSkillAutoloadConfig,
+  SkillAutoloadConfig,
+} from '../../common/skill-autoload.config';
 import { withTimeout } from '../../common/async/with-timeout.util';
+import { scoreOfflineKeywordMatch } from '../../common/text/offline-keyword-match.util';
 import { DEFAULT_SKILL_TENANT_ID, SkillCatalogService } from './skill-catalog.service';
 import { buildSkillEmbeddingText } from './skill-embedding-text.util';
 import { SkillRecord } from './skill.interface';
@@ -30,6 +34,7 @@ interface CachedVector {
 // (id, updatedAt) nên mỗi lượt thường chỉ tốn thêm 1 embedding cho prompt.
 @Injectable()
 export class SkillMatchService implements ISkillMatcher {
+  private readonly logger = new Logger(SkillMatchService.name);
   private readonly vectorCache = new Map<string, CachedVector>();
 
   constructor(
@@ -39,7 +44,7 @@ export class SkillMatchService implements ISkillMatcher {
     private readonly cachedService?: CachedService,
   ) {}
 
-  // Reject khi embedding lỗi/timeout — người gọi phải bắt và rơi về catalog.
+  // Thử embedding trước; khi lỗi/timeout rơi về offline keyword fallback (AC-23).
   async match(
     prompt: string,
     tenantId = DEFAULT_SKILL_TENANT_ID,
@@ -53,20 +58,52 @@ export class SkillMatchService implements ISkillMatcher {
     );
     if (candidates.length === 0) return [];
 
-    const promptVector = await withTimeout(
-      this.embedPromptAndMissingSkills(text, candidates),
-      config.timeoutMs,
-      `skill match timed out after ${config.timeoutMs}ms`,
-    );
+    try {
+      const promptVector = await withTimeout(
+        this.embedPromptAndMissingSkills(text, candidates),
+        config.timeoutMs,
+        `skill match timed out after ${config.timeoutMs}ms`,
+      );
+      return this.selectTopMatches(
+        candidates,
+        (skill) => cosineSimilarity(promptVector, this.vectorCache.get(skill.id)!.vector),
+        config,
+      );
+    } catch (error) {
+      return this.matchOffline(text, candidates, config, error as Error);
+    }
+  }
 
+  private selectTopMatches(
+    candidates: readonly SkillRecord[],
+    scoreFn: (skill: SkillRecord) => number,
+    config: SkillAutoloadConfig,
+  ): ISkillMatch[] {
     return candidates
-      .map((skill) => ({
-        skill,
-        score: cosineSimilarity(promptVector, this.vectorCache.get(skill.id)!.vector),
-      }))
+      .map((skill) => ({ skill, score: scoreFn(skill) }))
       .filter((m) => m.score >= config.minScore)
       .sort((a, b) => b.score - a.score)
       .slice(0, config.maxSkills);
+  }
+
+  private matchOffline(
+    prompt: string,
+    candidates: readonly SkillRecord[],
+    config: SkillAutoloadConfig,
+    error: Error,
+  ): ISkillMatch[] {
+    const matches = this.selectTopMatches(
+      candidates,
+      (skill) => scoreSkillOffline(prompt, skill),
+      config,
+    );
+    const summary = matches
+      .map((m) => `${m.skill.slug}:${m.score.toFixed(2)}`)
+      .join(', ');
+    this.logger.warn(
+      `Skill embedding lỗi (${error.message}), offline fallback khớp ${matches.length} skill: [${summary}]`,
+    );
+    return matches;
   }
 
   // Một lần gọi embedding cho [prompt, ...skill chưa có vector hợp lệ]. Cache
@@ -149,4 +186,16 @@ export class SkillMatchService implements ISkillMatcher {
     }
     return new Date(skill.updatedAt).getTime();
   }
+}
+
+function scoreSkillOffline(prompt: string, skill: SkillRecord): number {
+  const rawTriggers = skill.metadata ? skill.metadata.triggers : undefined;
+  const triggers = Array.isArray(rawTriggers)
+    ? rawTriggers.filter((v): v is string => typeof v === 'string')
+    : [];
+  const candidateTexts = [skill.name, skill.slug.replace(/[-_]+/g, ' ')].concat(
+    skill.tags,
+    triggers,
+  );
+  return scoreOfflineKeywordMatch(prompt, candidateTexts, triggers);
 }

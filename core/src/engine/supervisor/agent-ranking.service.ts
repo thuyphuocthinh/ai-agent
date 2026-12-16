@@ -3,6 +3,7 @@ import { ORCHESTRATION_CONSTANTS } from '@agent/core/constants';
 import { OpenAiEmbeddingProvider } from '../../infrastructure/embedding/openai-embedding.provider';
 import { SemanticToolIndex } from 'agentic-openapi-parser';
 import { AvailableAgentDto } from '../../contracts/dtos/supervisor.dto';
+import { scoreOfflineKeywordMatch } from '../../common/text/offline-keyword-match.util';
 
 const MIN_AGENT_LABEL_LENGTH_FOR_RESCUE = 3;
 
@@ -49,9 +50,9 @@ export class AgentRankingService {
       return { shown, omittedCount: agents.length - shown.length };
     } catch (error) {
       this.logger.warn(
-        `rankAgentsForPrompt() lỗi, fallback về liệt kê hết ${agents.length} agent: ${(error as Error).message}`,
+        `rankAgentsForPrompt() lỗi (${(error as Error).message}), chuyển sang offline keyword ranking`,
       );
-      return { shown: agents, omittedCount: 0 };
+      return this.rankAgentsOffline(prompt, agents);
     }
   }
 
@@ -147,5 +148,30 @@ export class AgentRankingService {
       `rescueNamedAgents() cứu ${rescued.length} agent bị ranking loại nhưng được nhắc rõ tên trong prompt gốc: ${rescued.map((a) => a.provider).join(',')}`,
     );
     return [...shown, ...rescued];
+  }
+
+  private rankAgentsOffline(
+    prompt: string,
+    agents: AvailableAgentDto[],
+  ): { shown: AvailableAgentDto[]; omittedCount: number } {
+    const matched = agents
+      .map((agent) => ({
+        agent,
+        score: scoreOfflineKeywordMatch(
+          prompt,
+          [agent.provider, agent.label, agent.description],
+          [agent.provider.replace(/[_-]+/g, ' '), agent.label],
+        ),
+      }))
+      .filter((item) => item.score > 0)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, ORCHESTRATION_CONSTANTS.AGENT_RANKING_TOP_K)
+      .map((item) => item.agent);
+
+    if (matched.length === 0) {
+      return { shown: agents, omittedCount: 0 };
+    }
+    const shown = this.rescueNamedAgents(prompt, agents, matched);
+    return { shown, omittedCount: agents.length - shown.length };
   }
 }
