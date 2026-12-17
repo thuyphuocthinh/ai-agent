@@ -344,4 +344,18 @@ describe('tabular-schema-profiler.util', () => {
       'enterprise_orders_2500_dirty__Returns_Adjustment',
     ]);
   });
+
+  it('resolves .pdf format and derives default DuckDB table names cleanly', async () => {
+    expect(resolveTabularFormat('bank_stmt.pdf', 'application/pdf')).toBe('pdf');
+    const summary = await profileTabularFileAsync(
+      'bank_stmt.pdf',
+      'application/pdf',
+      Buffer.from('%PDF-1.4\n'),
+      2,
+    );
+    expect(summary).toMatchObject({
+      format: 'pdf',
+      sqlTables: ['bank_stmt__table', 'bank_stmt__lines'],
+    });
+  });
 });

@@ -595,3 +595,180 @@ fn profiles_and_transforms_merged_xlsx_with_duckdb_macros() -> Result<(), Box<dy
     assert!(matrix.contains("THANH DAT"));
     Ok(())
 }
+
+#[test]
+fn profiles_and_transforms_jsonl_logs_and_json_array() -> Result<(), Box<dyn std::error::Error>> {
+    let turn = TempTurn::new("rust_jsonl_etl", "turn-jsonl");
+    let jsonl_path = turn.turn_dir().join("audit_events.jsonl");
+    let json_path = turn.turn_dir().join("vendors.json");
+    fs::write(
+        &jsonl_path,
+        "{\"mst\":\"0312345678\",\"amount\":\"480.000\",\"status\":\"ok\"}\n\
+         {\"mst\":\"0109998888\",\"amount\":\"-50000\",\"status\":\"err\",\"note\":\"refund\"}\n",
+    )?;
+    fs::write(
+        &json_path,
+        "[{\"mst\":\"0312345678\",\"vendor\":\"Cong ty A\"}]",
+    )?;
+
+    let prof = profile_file(&jsonl_path, &default_profile_opts())?;
+    assert_eq!(prof.format, "jsonl");
+    assert_eq!(
+        prof.sql_tables.as_deref(),
+        Some(&["audit_events".to_string()][..])
+    );
+    assert_eq!(prof.row_count, Some(2));
+
+    let res = execute_transform(
+        &turn.base,
+        &EtlTransformRequest {
+            turn_id: turn.turn_id.clone(),
+            files: None,
+            sql: "SELECT e.mst, v.vendor, parse_money_smart(e.amount) AS amt \
+                  FROM audit_events e JOIN vendors v ON e.mst = v.mst"
+                .into(),
+            error_sql: Some(
+                "SELECT mst, amount FROM audit_events WHERE TRY_CAST(amount AS DOUBLE) < 0".into(),
+            ),
+            output_mode: Some(OutputMode::Matrix2d),
+            target_columns: None,
+            protected_formula_columns: None,
+            source_file_label: None,
+        },
+    )?;
+    assert_eq!(res.row_count, 1);
+    assert_eq!(res.error_row_count, 1);
+    Ok(())
+}
+
+#[test]
+fn profiles_and_joins_tt78_xml_invoice_and_flat_xml() -> Result<(), Box<dyn std::error::Error>> {
+    let turn = TempTurn::new("rust_xml_tt78", "turn-xml");
+    let xml_path = turn.turn_dir().join("hoa_don_01.xml");
+    let flat_path = turn.turn_dir().join("flat_records.xml");
+    fs::write(
+        &xml_path,
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><HDon><DLHDon>\
+         <TTChung><SHDon>000088</SHDon><NLap>16/12/2026</NLap></TTChung>\
+         <NDHDon><NBan><MST>0301112223</MST></NBan><DSHHDVu>\
+         <HHDVu><STT>1</STT><THHDVu>Server</THHDVu><ThTien>2000000</ThTien></HHDVu>\
+         </DSHHDVu><TToan><TgTTTBSo>2000000</TgTTTBSo></TToan></NDHDon>\
+         </DLHDon></HDon>",
+    )?;
+    fs::write(
+        &flat_path,
+        "<records><rec><code_id>A1</code_id><note>OK</note></rec></records>",
+    )?;
+
+    let prof = profile_file(&xml_path, &default_profile_opts())?;
+    assert_eq!(prof.format, "xml");
+    assert_eq!(
+        prof.sql_tables.unwrap_or_default(),
+        vec!["hoa_don_01__header", "hoa_don_01__items"]
+    );
+    let flat_prof = profile_file(&flat_path, &default_profile_opts())?;
+    assert_eq!(
+        flat_prof.sql_tables.unwrap_or_default(),
+        vec!["flat_records"]
+    );
+
+    let res = execute_transform(
+        &turn.base,
+        &EtlTransformRequest {
+            turn_id: turn.turn_id.clone(),
+            files: None,
+            sql: "SELECT h.invoice_no, h.seller_mst, i.item_name, i.line_amount, f.note \
+                  FROM hoa_don_01__header h \
+                  JOIN hoa_don_01__items i ON h.invoice_key = i.invoice_key \
+                  CROSS JOIN flat_records f"
+                .into(),
+            error_sql: None,
+            output_mode: Some(OutputMode::Matrix2d),
+            target_columns: None,
+            protected_formula_columns: None,
+            source_file_label: None,
+        },
+    )?;
+    assert_eq!(res.row_count, 1);
+    Ok(())
+}
+
+fn build_test_minimal_pdf(text_lines: &[&str]) -> Vec<u8> {
+    let mut content = String::from("BT\n/F1 10 Tf\n40 760 Td\n");
+    for (idx, line) in text_lines.iter().enumerate() {
+        let escaped = line
+            .replace('\\', "\\\\")
+            .replace('(', "\\(")
+            .replace(')', "\\)");
+        if idx == 0 {
+            content.push_str(&format!("({escaped}) Tj\n"));
+        } else {
+            content.push_str(&format!("0 -14 Td ({escaped}) Tj\n"));
+        }
+    }
+    content.push_str("ET\n");
+    let objs = [
+        "1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n".to_string(),
+        "2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n".to_string(),
+        "3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >> endobj\n".to_string(),
+        "4 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj\n".to_string(),
+        format!("5 0 obj << /Length {} >>\nstream\n{}endstream\nendobj\n", content.len(), content),
+    ];
+    let mut pdf = String::from("%PDF-1.4\n");
+    let mut offsets = Vec::new();
+    for obj in &objs {
+        offsets.push(pdf.len());
+        pdf.push_str(obj);
+    }
+    let xref_pos = pdf.len();
+    pdf.push_str(&format!(
+        "xref\n0 {}\n0000000000 65535 f \n",
+        objs.len() + 1
+    ));
+    for off in offsets {
+        pdf.push_str(&format!("{off:010} 00000 n \n"));
+    }
+    pdf.push_str(&format!(
+        "trailer << /Size {} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n",
+        objs.len() + 1
+    ));
+    pdf.into_bytes()
+}
+
+#[test]
+fn profiles_and_transforms_digital_pdf_table_with_duckdb() -> Result<(), Box<dyn std::error::Error>>
+{
+    let turn = TempTurn::new("rust_pdf_etl", "turn-pdf");
+    let pdf_path = turn.turn_dir().join("bank_stmt.pdf");
+    let bytes = build_test_minimal_pdf(&[
+        "SAO KE NGAN HANG",
+        "TxnDate         RefCode         Amount          Note",
+        "2026-12-01      000988          480000          Thu tien",
+        "2026-12-02      000999          -50000          Phi giao dich",
+    ]);
+    fs::write(&pdf_path, bytes)?;
+
+    let prof = profile_file(&pdf_path, &default_profile_opts())?;
+    assert_eq!(prof.format, "pdf");
+    assert_eq!(
+        prof.sql_tables.unwrap_or_default(),
+        vec!["bank_stmt__table", "bank_stmt__lines"]
+    );
+
+    let res = execute_transform(
+        &turn.base,
+        &EtlTransformRequest {
+            turn_id: turn.turn_id.clone(),
+            files: None,
+            sql: "SELECT TxnDate, RefCode, Amount FROM bank_stmt__table WHERE TRY_CAST(Amount AS DOUBLE) > 0".into(),
+            error_sql: Some("SELECT RefCode, Amount FROM bank_stmt__table WHERE TRY_CAST(Amount AS DOUBLE) < 0".into()),
+            output_mode: Some(OutputMode::Matrix2d),
+            target_columns: None,
+            protected_formula_columns: None,
+            source_file_label: None,
+        },
+    )?;
+    assert_eq!(res.row_count, 1);
+    assert_eq!(res.error_row_count, 1);
+    Ok(())
+}

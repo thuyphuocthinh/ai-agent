@@ -81,7 +81,17 @@ fn is_ingestable_file(path: &Path) -> bool {
         .unwrap_or_default();
     matches!(
         ext.as_str(),
-        "csv" | "tsv" | "xlsx" | "xlsm" | "xls" | "ods" | "json"
+        "csv"
+            | "tsv"
+            | "xlsx"
+            | "xlsm"
+            | "xls"
+            | "ods"
+            | "json"
+            | "jsonl"
+            | "ndjson"
+            | "xml"
+            | "pdf"
     )
 }
 
@@ -103,7 +113,9 @@ fn load_file_into_duckdb(
     match ext.as_str() {
         "csv" | "tsv" => load_delimited_table(conn, path, base_stem, used_names),
         "xlsx" | "xlsm" | "xls" | "ods" => load_workbook_tables(conn, path, base_stem, used_names),
-        "json" => load_json_table(conn, path, base_stem, used_names),
+        "json" | "jsonl" | "ndjson" => load_json_table(conn, path, base_stem, used_names),
+        "xml" => load_xml_tables(conn, path, base_stem, used_names),
+        "pdf" => load_pdf_tables(conn, path, base_stem, used_names),
         _ => Ok(Vec::new()),
     }
 }
@@ -208,39 +220,141 @@ fn extract_merged_sheet_rows<R: std::io::Read + std::io::Seek>(
     Some(rows)
 }
 
+pub(crate) struct JsonGridData {
+    pub columns: Vec<String>,
+    pub rows: Vec<Vec<Option<String>>>,
+}
+
+pub(crate) fn read_json_as_columns_and_rows(path: &Path) -> Result<JsonGridData, EtlError> {
+    let raw = fs::read_to_string(path).map_err(|e| EtlError::Io(e.to_string()))?;
+    let clean = strip_bom(&raw);
+    let ext = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+    let is_jsonl = matches!(ext.as_str(), "jsonl" | "ndjson");
+    let records = if is_jsonl {
+        clean
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .flat_map(extract_json_records)
+            .collect::<Vec<_>>()
+    } else {
+        let parsed: Value = serde_json::from_str(clean).map_err(|e| EtlError::Io(e.to_string()))?;
+        extract_json_records(parsed)
+    };
+    if records.is_empty() {
+        return Ok(JsonGridData {
+            columns: Vec::new(),
+            rows: Vec::new(),
+        });
+    }
+    let columns = collect_json_columns(&records);
+    let rows = records
+        .into_iter()
+        .map(|obj| {
+            columns
+                .iter()
+                .map(|col| obj.get(col).and_then(json_value_to_opt_string))
+                .collect()
+        })
+        .collect();
+    Ok(JsonGridData { columns, rows })
+}
+
 fn load_json_table(
     conn: &Connection,
     path: &Path,
     stem: &str,
     used_names: &mut HashSet<String>,
 ) -> Result<Vec<String>, EtlError> {
-    let raw = fs::read_to_string(path).map_err(|e| EtlError::Io(e.to_string()))?;
-    let parsed: Value = serde_json::from_str(&raw).map_err(|e| EtlError::Io(e.to_string()))?;
-    let records = extract_json_records(parsed);
-    if records.is_empty() {
+    let data = read_json_as_columns_and_rows(path)?;
+    if data.columns.is_empty() || data.rows.is_empty() {
         return Ok(Vec::new());
     }
-
-    let columns = collect_json_columns(&records);
     let table_name = unique_table_name(stem, used_names);
-    create_varchar_table(conn, &table_name, &columns)?;
+    insert_nullable_rows(conn, &table_name, &data.columns, &data.rows)?;
+    Ok(vec![table_name])
+}
 
-    let mut appender = conn
-        .appender(&table_name)
-        .map_err(|e| EtlError::SqlExecution(e.to_string()))?;
-    for obj in records {
-        let row_vals: Vec<Option<String>> = columns
+fn insert_named_grid_sheets(
+    conn: &Connection,
+    stem: &str,
+    used_names: &mut HashSet<String>,
+    sheets: Vec<(Option<String>, Vec<Vec<String>>)>,
+) -> Result<Vec<String>, EtlError> {
+    let mut loaded = Vec::new();
+    for (suffix, rows) in sheets {
+        if rows.len() <= 1 {
+            continue;
+        }
+        let raw_name = match suffix {
+            Some(ref sfx) => format!("{stem}__{sfx}"),
+            None => stem.to_string(),
+        };
+        let table_name = unique_table_name(&raw_name, used_names);
+        let columns = normalize_column_names(&rows[0], rows[0].len().max(1));
+        let data_rows: Vec<Vec<Option<String>>> = rows
             .iter()
-            .map(|col| obj.get(col).and_then(json_value_to_opt_string))
+            .skip(1)
+            .map(|r| {
+                (0..columns.len())
+                    .map(|i| r.get(i).filter(|s| !s.is_empty()).cloned())
+                    .collect()
+            })
             .collect();
+        insert_nullable_rows(conn, &table_name, &columns, &data_rows)?;
+        loaded.push(table_name);
+    }
+    Ok(loaded)
+}
+
+fn load_xml_tables(
+    conn: &Connection,
+    path: &Path,
+    stem: &str,
+    used_names: &mut HashSet<String>,
+) -> Result<Vec<String>, EtlError> {
+    let parsed = super::xml_invoice::parse_xml_tabular_sheets(path).map_err(EtlError::Io)?;
+    let sheets = parsed.into_iter().map(|t| (t.suffix, t.rows)).collect();
+    insert_named_grid_sheets(conn, stem, used_names, sheets)
+}
+
+fn load_pdf_tables(
+    conn: &Connection,
+    path: &Path,
+    stem: &str,
+    used_names: &mut HashSet<String>,
+) -> Result<Vec<String>, EtlError> {
+    let extracted = super::pdf_table::parse_pdf_tabular_sheets(path).map_err(EtlError::Io)?;
+    let sheets = extracted
+        .tables
+        .into_iter()
+        .map(|t| (t.suffix, t.rows))
+        .collect();
+    insert_named_grid_sheets(conn, stem, used_names, sheets)
+}
+
+fn insert_nullable_rows(
+    conn: &Connection,
+    table_name: &str,
+    columns: &[String],
+    rows: &[Vec<Option<String>>],
+) -> Result<(), EtlError> {
+    create_varchar_table(conn, table_name, columns)?;
+    let mut appender = conn
+        .appender(table_name)
+        .map_err(|e| EtlError::SqlExecution(e.to_string()))?;
+    for row in rows {
         appender
-            .append_row(appender_params_from_iter(row_vals.iter()))
+            .append_row(appender_params_from_iter(row.iter()))
             .map_err(|e| EtlError::SqlExecution(e.to_string()))?;
     }
     appender
         .flush()
-        .map_err(|e| EtlError::SqlExecution(e.to_string()))?;
-    Ok(vec![table_name])
+        .map_err(|e| EtlError::SqlExecution(e.to_string()))
 }
 
 fn insert_grid_table(
@@ -255,22 +369,16 @@ fn insert_grid_table(
     let raw_headers = &rows[header_idx];
     let col_count = raw_headers.len().max(1);
     let columns = normalize_column_names(raw_headers, col_count);
-    create_varchar_table(conn, table_name, &columns)?;
-
-    let mut appender = conn
-        .appender(table_name)
-        .map_err(|e| EtlError::SqlExecution(e.to_string()))?;
-    for row in rows.iter().skip(header_idx + 1) {
-        let padded: Vec<Option<String>> = (0..col_count)
-            .map(|i| row.get(i).filter(|s| !s.is_empty()).cloned())
-            .collect();
-        appender
-            .append_row(appender_params_from_iter(padded.iter()))
-            .map_err(|e| EtlError::SqlExecution(e.to_string()))?;
-    }
-    appender
-        .flush()
-        .map_err(|e| EtlError::SqlExecution(e.to_string()))?;
+    let data_rows: Vec<Vec<Option<String>>> = rows
+        .iter()
+        .skip(header_idx + 1)
+        .map(|row| {
+            (0..col_count)
+                .map(|i| row.get(i).filter(|s| !s.is_empty()).cloned())
+                .collect()
+        })
+        .collect();
+    insert_nullable_rows(conn, table_name, &columns, &data_rows)?;
     Ok(true)
 }
 

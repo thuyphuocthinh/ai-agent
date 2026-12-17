@@ -27,6 +27,7 @@ function trimDataDescriptor(slice: Buffer): Buffer {
 function locateZipEntries(
   buf: Buffer,
   matches: (entryName: string) => boolean,
+  maxEntryBytes = MAX_XLSX_ZIP_ENTRY_BYTES,
 ): ZipEntrySlice[] {
   let eocdOffset = -1;
   const minOffset = Math.max(0, buf.length - 65_557);
@@ -75,7 +76,7 @@ function locateZipEntries(
 
   for (let idx = 0; idx < rawRecords.length; idx += 1) {
     const rec = rawRecords[idx];
-    if (!matches(rec.entryName) || rec.uncompressedSize > MAX_XLSX_ZIP_ENTRY_BYTES) {
+    if (!matches(rec.entryName) || rec.uncompressedSize > maxEntryBytes) {
       continue;
     }
     if (
@@ -128,22 +129,22 @@ function locateZipEntries(
   return slices;
 }
 
-function storeDecompressedEntry(
-  entries: Map<string, string>,
+function validateDecompressedEntry(
   spec: ZipEntrySlice,
   raw: Buffer | null,
-): void {
+  maxEntryBytes: number,
+): Buffer | null {
   if (!raw) {
-    return;
+    return null;
   }
-  if (raw.length > MAX_XLSX_ZIP_ENTRY_BYTES) {
+  if (raw.length > maxEntryBytes) {
     throw new Error('ZIP entry vượt quá giới hạn giải nén tối đa.');
   }
   const denominator = Math.max(spec.compressedSlice.length, 64);
   if (raw.length / denominator > MAX_ZIP_COMPRESSION_RATIO && raw.length > 65_536) {
     throw new Error('Phát hiện tỷ lệ nén bất thường (ZIP bomb guard).');
   }
-  entries.set(spec.entryName, raw.toString('utf8'));
+  return raw;
 }
 
 export function extractZipEntriesSync(
@@ -151,7 +152,7 @@ export function extractZipEntriesSync(
   matches: (entryName: string) => boolean,
 ): Map<string, string> {
   const entries = new Map<string, string>();
-  for (const spec of locateZipEntries(buf, matches)) {
+  for (const spec of locateZipEntries(buf, matches, MAX_XLSX_ZIP_ENTRY_BYTES)) {
     let raw: Buffer | null = null;
     if (spec.method === 0) {
       raw = spec.compressedSlice;
@@ -160,7 +161,33 @@ export function extractZipEntriesSync(
         maxOutputLength: MAX_XLSX_ZIP_ENTRY_BYTES,
       });
     }
-    storeDecompressedEntry(entries, spec, raw);
+    const validated = validateDecompressedEntry(spec, raw, MAX_XLSX_ZIP_ENTRY_BYTES);
+    if (validated) {
+      entries.set(spec.entryName, validated.toString('utf8'));
+    }
+  }
+  return entries;
+}
+
+export async function extractZipBufferEntriesAsync(
+  buf: Buffer,
+  matches: (entryName: string) => boolean,
+  maxEntryBytes = MAX_XLSX_ZIP_ENTRY_BYTES,
+): Promise<Map<string, Buffer>> {
+  const entries = new Map<string, Buffer>();
+  for (const spec of locateZipEntries(buf, matches, maxEntryBytes)) {
+    let raw: Buffer | null = null;
+    if (spec.method === 0) {
+      raw = spec.compressedSlice;
+    } else if (spec.method === 8) {
+      raw = (await inflateRawAsync(spec.compressedSlice, {
+        maxOutputLength: maxEntryBytes,
+      })) as Buffer;
+    }
+    const validated = validateDecompressedEntry(spec, raw, maxEntryBytes);
+    if (validated) {
+      entries.set(spec.entryName, validated);
+    }
   }
   return entries;
 }
@@ -169,17 +196,14 @@ export async function extractZipEntriesAsync(
   buf: Buffer,
   matches: (entryName: string) => boolean,
 ): Promise<Map<string, string>> {
-  const entries = new Map<string, string>();
-  for (const spec of locateZipEntries(buf, matches)) {
-    let raw: Buffer | null = null;
-    if (spec.method === 0) {
-      raw = spec.compressedSlice;
-    } else if (spec.method === 8) {
-      raw = (await inflateRawAsync(spec.compressedSlice, {
-        maxOutputLength: MAX_XLSX_ZIP_ENTRY_BYTES,
-      })) as Buffer;
-    }
-    storeDecompressedEntry(entries, spec, raw);
+  const bufferEntries = await extractZipBufferEntriesAsync(
+    buf,
+    matches,
+    MAX_XLSX_ZIP_ENTRY_BYTES,
+  );
+  const textEntries = new Map<string, string>();
+  for (const [name, raw] of bufferEntries) {
+    textEntries.set(name, raw.toString('utf8'));
   }
-  return entries;
+  return textEntries;
 }

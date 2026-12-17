@@ -31,11 +31,13 @@ function appendSchemaDetails(lines: string[], file: IStagedTurnFileInfo): void {
   if (!schema) {
     return;
   }
-  const sqlTables =
-    schema.sqlTables && schema.sqlTables.length > 0
-      ? schema.sqlTables
-      : deriveDuckDbTableNames(file.savedFilename, schema.sheetNames);
-  if (sqlTables.length > 0 && !schema.parseWarning) {
+  const hasExplicitSqlTables = Boolean(
+    schema.sqlTables && schema.sqlTables.length > 0,
+  );
+  const sqlTables = hasExplicitSqlTables
+    ? schema.sqlTables!
+    : deriveDuckDbTableNames(file.savedFilename, schema.sheetNames);
+  if (sqlTables.length > 0 && (hasExplicitSqlTables || !schema.parseWarning)) {
     lines.push(`  SqlTables: ${sqlTables.join(', ')}`);
   }
   if (schema.detectedDelimiter) {

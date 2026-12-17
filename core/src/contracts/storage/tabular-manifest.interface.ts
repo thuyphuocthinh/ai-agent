@@ -1,4 +1,13 @@
-export type TabularFileFormat = 'csv' | 'tsv' | 'xlsx' | 'xls' | 'other';
+export type TabularFileFormat =
+  | 'csv'
+  | 'tsv'
+  | 'xlsx'
+  | 'xls'
+  | 'json'
+  | 'jsonl'
+  | 'xml'
+  | 'pdf'
+  | 'other';
 
 export interface TabularSheetSchemaSummary {
   sheetName: string;
@@ -51,4 +60,10 @@ export interface StagedFileWritePlan {
   safeFilename: string;
   buffer: Buffer;
   mimeType: string;
+}
+
+export interface ExpandedZipResult {
+  plans: StagedFileWritePlan[];
+  skippedCount: number;
+  warning?: string;
 }

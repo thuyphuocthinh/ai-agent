@@ -1,3 +1,5 @@
+import * as crypto from 'node:crypto';
+import * as zlib from 'node:zlib';
 import { ATTACHMENT_CONSTANTS } from '@agent/core/constants';
 import type { IArtifactTmpManager } from '../../../contracts/storage/artifact-tmp.interface';
 import type { IStorageService } from '../../../contracts/storage/storage.interface';
@@ -210,4 +212,104 @@ describe('TurnArtifactStagingService', () => {
     expect(staged[1].schema?.columns).toEqual(['colA', 'colB']);
     expect(staged[2].schema).toBeUndefined();
   });
+
+  it('auto-extracts .zip attachments, stages inner .jsonl/.xml/.csv files, and reports archive warning in [ATTACHED_FILES]', async () => {
+    const zipBuf = buildTestDeflateZip({
+      '__MACOSX/._skip.csv': Buffer.from('junk'),
+      'bad/../../escape.csv': Buffer.from('x,y\n1,2\n'),
+      'sub/orders.csv': Buffer.from('id,amount\n1,100\n'),
+      'sub/events.jsonl': Buffer.from('{"mst":"0312345678","total":50}\n'),
+      'sub/einvoice.xml': Buffer.from('<HDon><DLHDon><TTChung><SHDon>001</SHDon></TTChung></DLHDon></HDon>'),
+      'sub/statement.pdf': Buffer.from('%PDF-1.4\n'),
+    });
+    storageService.getFile.mockResolvedValueOnce({
+      buffer: zipBuf,
+      contentType: 'application/zip',
+    });
+
+    const block = await service.stageAndBuildPromptBlock('turn-zip-1', [
+      { url: 'http://localhost:3000/api/storage/local/attachments/bundle.zip', name: 'bundle.zip' },
+    ]);
+
+    expect(tmpManager.saveBinaryFile).toHaveBeenCalledTimes(4);
+    expect(block).toContain('/tmp/artifacts/turn-zip-1/orders.csv');
+    expect(block).toContain('/tmp/artifacts/turn-zip-1/events.jsonl');
+    expect(block).toContain('/tmp/artifacts/turn-zip-1/einvoice.xml');
+    expect(block).toContain('/tmp/artifacts/turn-zip-1/statement.pdf');
+    expect(block).toContain('bundle.zip');
+  });
+
+  it('rejects .zip archive whose extracted payload exceeds 50MB turn limit', async () => {
+    const nineMb = buildPartiallyCompressiblePayload(9 * 1024 * 1024);
+    const bigZip = buildTestDeflateZip({
+      'p1.csv': nineMb,
+      'p2.csv': nineMb,
+      'p3.csv': nineMb,
+      'p4.csv': nineMb,
+      'p5.csv': nineMb,
+      'p6.csv': nineMb,
+    });
+    storageService.getFile.mockResolvedValueOnce({
+      buffer: bigZip,
+      contentType: 'application/zip',
+    });
+
+    await expect(
+      service.stageFilesForTurn('turn-zip-bomb', [
+        { url: 'http://localhost:3000/api/storage/local/attachments/big.zip', name: 'big.zip' },
+      ]),
+    ).rejects.toThrow(/50MB/);
+  }, 15_000);
 });
+
+function buildPartiallyCompressiblePayload(totalBytes: number): Buffer {
+  const buf = Buffer.alloc(totalBytes, 0x30);
+  crypto.randomBytes(Math.min(200_000, totalBytes)).copy(buf, 0);
+  return buf;
+}
+
+function buildTestDeflateZip(entries: Record<string, Buffer>): Buffer {
+  const locals: Buffer[] = [];
+  const cds: Buffer[] = [];
+  let offset = 0;
+  const names = Object.keys(entries);
+
+  for (const name of names) {
+    const raw = entries[name]!;
+    const comp = zlib.deflateRawSync(raw);
+    const nameBuf = Buffer.from(name, 'utf8');
+
+    const local = Buffer.alloc(30 + nameBuf.length);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(8, 8);
+    local.writeUInt32LE(comp.length, 18);
+    local.writeUInt32LE(raw.length, 22);
+    local.writeUInt16LE(nameBuf.length, 26);
+    nameBuf.copy(local, 30);
+
+    const cd = Buffer.alloc(46 + nameBuf.length);
+    cd.writeUInt32LE(0x02014b50, 0);
+    cd.writeUInt16LE(20, 4);
+    cd.writeUInt16LE(20, 6);
+    cd.writeUInt16LE(8, 10);
+    cd.writeUInt32LE(comp.length, 20);
+    cd.writeUInt32LE(raw.length, 24);
+    cd.writeUInt16LE(nameBuf.length, 28);
+    cd.writeUInt32LE(offset, 42);
+    nameBuf.copy(cd, 46);
+
+    locals.push(local, comp);
+    cds.push(cd);
+    offset += local.length + comp.length;
+  }
+
+  const cdBuf = Buffer.concat(cds);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(names.length, 8);
+  eocd.writeUInt16LE(names.length, 10);
+  eocd.writeUInt32LE(cdBuf.length, 12);
+  eocd.writeUInt32LE(offset, 16);
+  return Buffer.concat([...locals, cdBuf, eocd]);
+}

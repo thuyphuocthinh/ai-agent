@@ -36,12 +36,12 @@ describe('PresignedUrlRequestDto validation', () => {
     expect(errors).toContain('filename');
   });
 
-  it('rejects unsupported content type (e.g. application/pdf, text/html)', async () => {
-    const pdfErrors = await errorsOf({
-      filename: 'document.pdf',
-      contentType: 'application/pdf',
+  it('rejects unsupported content type (e.g. application/x-msdownload, text/html)', async () => {
+    const exeErrors = await errorsOf({
+      filename: 'installer.exe',
+      contentType: 'application/x-msdownload',
     });
-    expect(pdfErrors).toContain('contentType');
+    expect(exeErrors).toContain('contentType');
 
     const htmlErrors = await errorsOf({
       filename: 'page.html',
@@ -59,14 +59,18 @@ describe('PresignedUrlRequestDto validation', () => {
     expect(errors).toContain('expiresInSeconds');
   });
 
-  it('accepts valid request with supported .csv and .xlsx MIME types', async () => {
+  it('accepts valid request with supported tabular, archive, XML, and PDF MIME types', async () => {
     for (const contentType of [
       'text/csv',
       'application/csv',
       'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'application/pdf',
+      'application/zip',
+      'application/xml',
+      'application/x-ndjson',
     ]) {
       const errors = await errorsOf({
-        filename: 'orders.xlsx',
+        filename: 'attachment',
         contentType,
       });
       expect(errors).toEqual([]);

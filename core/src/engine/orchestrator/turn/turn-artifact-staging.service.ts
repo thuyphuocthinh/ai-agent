@@ -34,6 +34,7 @@ import {
 } from '../../../contracts/storage/tabular-profiler.interface';
 import { readUrlSafely } from '../../../infrastructure/tools/openapi/ssrf-safe-http-reader.util';
 import { mapWithConcurrencyLimit } from '../../../common/async/bounded-concurrency.util';
+import { expandStagedPlans } from '../../../common/text/turn-archive-expand.util';
 import { buildTurnAttachmentsPromptBlock } from './utils/turn-attachment-prompt.util';
 
 const LOCAL_STORAGE_URL_PATTERN = /\/api\/storage\/local\/([^?#]+)/;
@@ -105,9 +106,18 @@ export class TurnArtifactStagingService {
     }
 
     const usedNames = new Set<string>();
-    const plans = fetchedPairs.map((pair) =>
+    const rawPlans = fetchedPairs.map((pair) =>
       this.prepareStagePlan(pair.ref, pair.payload, usedNames),
     );
+    const expanded = await expandStagedPlans(rawPlans, usedNames);
+    const plans = expanded.plans;
+    const stagedTotalBytes = plans.reduce((sum, item) => sum + item.buffer.length, 0);
+    if (stagedTotalBytes > ATTACHMENT_CONSTANTS.MAX_TOTAL_FILE_BYTES_PER_TURN) {
+      throw new Error('Tổng dung lượng batch file đính kèm vượt quá giới hạn 50MB/lượt.');
+    }
+    if (expanded.warning) {
+      warning = warning ? `${warning} ${expanded.warning}` : expanded.warning;
+    }
 
     const staged = await mapWithConcurrencyLimit(
       plans,
@@ -117,7 +127,7 @@ export class TurnArtifactStagingService {
     await this.writeTurnBatchManifest(
       turnId,
       staged,
-      totalBytes,
+      stagedTotalBytes,
       omittedFileCount,
       warning,
     );

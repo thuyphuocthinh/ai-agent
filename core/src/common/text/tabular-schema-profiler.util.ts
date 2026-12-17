@@ -384,6 +384,16 @@ export function resolveTabularFormat(
   if (lowerName.endsWith('.tsv') || lowerMime.includes('tab-separated')) return 'tsv';
   if (lowerName.endsWith('.xlsx') || lowerMime.includes('spreadsheetml')) return 'xlsx';
   if (lowerName.endsWith('.xls') || lowerMime.includes('ms-excel')) return 'xls';
+  if (
+    lowerName.endsWith('.jsonl') ||
+    lowerName.endsWith('.ndjson') ||
+    lowerMime.includes('ndjson')
+  ) {
+    return 'jsonl';
+  }
+  if (lowerName.endsWith('.json') || lowerMime.includes('application/json')) return 'json';
+  if (lowerName.endsWith('.xml') || lowerMime.includes('xml')) return 'xml';
+  if (lowerName.endsWith('.pdf') || lowerMime.includes('application/pdf')) return 'pdf';
   return 'other';
 }
 
@@ -412,6 +422,16 @@ export function profileTabularFile(
     return {
       format: 'xls',
       parseWarning: 'Định dạng .xls nhị phân cũ sẽ được đọc chi tiết bên trong Python sandbox',
+    };
+  }
+  if (format === 'json' || format === 'jsonl' || format === 'xml' || format === 'pdf') {
+    let sheets: string[] | undefined;
+    if (format === 'xml') sheets = ['header', 'items'];
+    if (format === 'pdf') sheets = ['table', 'lines'];
+    return {
+      format,
+      sqlTables: deriveDuckDbTableNames(filename, sheets),
+      parseWarning: `Định dạng .${format} được nạp trực tiếp bởi DuckDB ETL`,
     };
   }
   return undefined;

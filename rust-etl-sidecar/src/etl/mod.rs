@@ -1,6 +1,8 @@
 mod exporter;
-mod loader;
+pub(crate) mod loader;
 pub mod macros;
+pub mod pdf_table;
+pub mod xml_invoice;
 
 use std::fmt;
 use std::path::Path;

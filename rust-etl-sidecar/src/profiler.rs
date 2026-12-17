@@ -89,6 +89,9 @@ pub fn profile_file(
     match format.as_str() {
         "csv" | "tsv" => profile_delimited_file(path, &format, sample_limit, col_limit),
         "xlsx" | "xls" | "ods" => profile_workbook_file(path, &format, sample_limit, col_limit),
+        "json" | "jsonl" => profile_json_file(path, &format, sample_limit, col_limit),
+        "xml" => profile_xml_file(path, &format, sample_limit, col_limit),
+        "pdf" => profile_pdf_file(path, &format, sample_limit, col_limit),
         _ => Ok(TabularFileSchemaSummary {
             format,
             sheet_names: None,
@@ -102,6 +105,163 @@ pub fn profile_file(
             parse_warning: Some("Unsupported tabular format".to_string()),
         }),
     }
+}
+
+fn profile_json_file(
+    path: &Path,
+    format: &str,
+    sample_limit: usize,
+    col_limit: usize,
+) -> Result<TabularFileSchemaSummary, ProfilerError> {
+    let data = crate::etl::loader::read_json_as_columns_and_rows(path)
+        .map_err(|e| ProfilerError::Parse(e.to_string()))?;
+    let trimmed_cols: Vec<String> = data.columns.into_iter().take(col_limit).collect();
+    let sample_rows: Vec<Vec<String>> = data
+        .rows
+        .iter()
+        .take(sample_limit)
+        .map(|r| {
+            r.iter()
+                .take(col_limit)
+                .map(|c| truncate_cell(c.as_deref().unwrap_or("")))
+                .collect()
+        })
+        .collect();
+    let sql_tables = derive_duckdb_table_names(path, None);
+    Ok(TabularFileSchemaSummary {
+        format: format.to_string(),
+        sheet_names: None,
+        sheet_schemas: None,
+        detected_delimiter: None,
+        header_row_index: None,
+        columns: Some(trimmed_cols),
+        row_count: Some(data.rows.len()),
+        sample_rows: Some(sample_rows),
+        sql_tables: (!sql_tables.is_empty()).then_some(sql_tables),
+        parse_warning: None,
+    })
+}
+
+struct MultiGridSummaryInput {
+    format: String,
+    sheets: Vec<(Option<String>, Vec<Vec<String>>)>,
+    parse_warning: Option<String>,
+    sample_limit: usize,
+    col_limit: usize,
+}
+
+fn build_named_grid_summary(
+    suffix: Option<String>,
+    rows: &[Vec<String>],
+    sample_limit: usize,
+    col_limit: usize,
+) -> TabularSheetSchemaSummary {
+    let name = suffix.unwrap_or_else(|| "Sheet1".to_string());
+    let cols: Vec<String> = rows
+        .first()
+        .map(|r| r.iter().take(col_limit).cloned().collect())
+        .unwrap_or_default();
+    let samples: Vec<Vec<String>> = rows
+        .iter()
+        .skip(1)
+        .take(sample_limit)
+        .map(|r| r.iter().take(col_limit).map(|c| truncate_cell(c)).collect())
+        .collect();
+    TabularSheetSchemaSummary {
+        sheet_name: name,
+        columns: cols,
+        row_count: rows.len().saturating_sub(1),
+        sample_rows: samples,
+        header_row_index: None,
+    }
+}
+
+fn finalize_multi_grid_summary(
+    path: &Path,
+    input: MultiGridSummaryInput,
+) -> TabularFileSchemaSummary {
+    let has_suffix = input.sheets.iter().any(|(sfx, _)| sfx.is_some());
+    let sheet_schemas: Vec<TabularSheetSchemaSummary> = input
+        .sheets
+        .iter()
+        .map(|(sfx, rows)| {
+            build_named_grid_summary(sfx.clone(), rows, input.sample_limit, input.col_limit)
+        })
+        .collect();
+    let sheet_names: Vec<String> = sheet_schemas.iter().map(|s| s.sheet_name.clone()).collect();
+    let primary = sheet_schemas
+        .first()
+        .cloned()
+        .unwrap_or(TabularSheetSchemaSummary {
+            sheet_name: "Sheet1".to_string(),
+            columns: Vec::new(),
+            row_count: 0,
+            sample_rows: Vec::new(),
+            header_row_index: None,
+        });
+    let sql_tables = if has_suffix {
+        derive_duckdb_table_names(path, Some(&sheet_names))
+    } else {
+        derive_duckdb_table_names(path, None)
+    };
+    TabularFileSchemaSummary {
+        format: input.format,
+        sheet_names: (sheet_names.len() > 1).then_some(sheet_names),
+        sheet_schemas: (sheet_schemas.len() > 1).then_some(sheet_schemas),
+        detected_delimiter: None,
+        header_row_index: None,
+        columns: Some(primary.columns),
+        row_count: Some(primary.row_count),
+        sample_rows: Some(primary.sample_rows),
+        sql_tables: (!sql_tables.is_empty()).then_some(sql_tables),
+        parse_warning: input.parse_warning,
+    }
+}
+
+fn profile_xml_file(
+    path: &Path,
+    format: &str,
+    sample_limit: usize,
+    col_limit: usize,
+) -> Result<TabularFileSchemaSummary, ProfilerError> {
+    let parsed =
+        crate::etl::xml_invoice::parse_xml_tabular_sheets(path).map_err(ProfilerError::Parse)?;
+    let sheets = parsed.into_iter().map(|t| (t.suffix, t.rows)).collect();
+    Ok(finalize_multi_grid_summary(
+        path,
+        MultiGridSummaryInput {
+            format: format.to_string(),
+            sheets,
+            parse_warning: None,
+            sample_limit,
+            col_limit,
+        },
+    ))
+}
+
+fn profile_pdf_file(
+    path: &Path,
+    format: &str,
+    sample_limit: usize,
+    col_limit: usize,
+) -> Result<TabularFileSchemaSummary, ProfilerError> {
+    let extracted =
+        crate::etl::pdf_table::parse_pdf_tabular_sheets(path).map_err(ProfilerError::Parse)?;
+    let sheets = extracted
+        .tables
+        .into_iter()
+        .map(|t| (t.suffix, t.rows))
+        .collect();
+    Ok(finalize_multi_grid_summary(
+        path,
+        MultiGridSummaryInput {
+            format: format.to_string(),
+            sheets,
+            parse_warning: extracted.parse_warning,
+            sample_limit,
+            col_limit,
+        },
+    ))
 }
 
 fn profile_delimited_file(

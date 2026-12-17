@@ -57,6 +57,18 @@ describe('RustTabularProfilerAdapter', () => {
       timeoutMs: 5000,
       signal: undefined,
     });
+
+    await adapter.profileFile({
+      turnId: 'turn-1',
+      filename: 'scanned_invoice.pdf',
+    });
+    expect(mockHttpClient.requestJson).toHaveBeenLastCalledWith({
+      url: 'http://127.0.0.1:3020/profile',
+      method: 'POST',
+      body: { turnId: 'turn-1', filename: 'scanned_invoice.pdf' },
+      timeoutMs: 25000,
+      signal: undefined,
+    });
   });
 
   it('falls back to null when sidecar errors or returns malformed payload', async () => {

@@ -22,6 +22,10 @@ pub fn detect_format(path: &Path) -> String {
         "xlsx" | "xlsm" => "xlsx",
         "xls" => "xls",
         "ods" => "xlsx",
+        "json" => "json",
+        "jsonl" | "ndjson" => "jsonl",
+        "xml" => "xml",
+        "pdf" => "pdf",
         _ => "other",
     }
     .to_string()

@@ -49,6 +49,14 @@ export class StorageController {
     'image/*',
     'text/csv',
     'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    'application/json',
+    'application/x-ndjson',
+    'application/jsonl',
+    'application/xml',
+    'text/xml',
+    'application/zip',
+    'application/x-zip-compressed',
+    'application/pdf',
   )
   async uploadLocalFile(
     @Param('folder') folder: string,

@@ -1301,8 +1301,8 @@ export const PLAYGROUND_HTML = /* html */ `<!doctype html>
       <div id="attachment-preview" class="attachment-preview" style="display: none;"></div>
       <div id="delegated-providers-bar" class="delegated-providers-bar" style="display: none;"></div>
       <form id="form">
-        <input type="file" id="file-input" accept="image/png,image/jpeg,image/webp,image/gif,.csv,.tsv,.xls,.xlsx,text/csv,text/tab-separated-values,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" multiple style="display: none;" />
-        <button id="attach-btn" type="button" class="attach-btn" aria-label="Đính kèm tối đa 10 file (CSV, TSV, XLS, XLSX) hoặc 5 ảnh" title="Đính kèm tối đa 10 file dữ liệu (CSV, TSV, XLS, XLSX, tối đa 10MB/file, 50MB/lượt) hoặc 5 ảnh (PNG, JPG, WEBP, GIF)">
+        <input type="file" id="file-input" accept="image/png,image/jpeg,image/webp,image/gif,.csv,.tsv,.xls,.xlsx,.json,.jsonl,.ndjson,.xml,.zip,.pdf,text/csv,text/tab-separated-values,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/json,application/x-ndjson,application/jsonl,application/xml,text/xml,application/zip,application/pdf" multiple style="display: none;" />
+        <button id="attach-btn" type="button" class="attach-btn" aria-label="Đính kèm tối đa 10 file (CSV, TSV, XLS, XLSX, JSON, JSONL, XML, ZIP, PDF) hoặc 5 ảnh" title="Đính kèm tối đa 10 file dữ liệu (CSV, TSV, XLS, XLSX, JSON, JSONL, XML, ZIP, PDF, tối đa 10MB/file, 50MB/lượt) hoặc 5 ảnh (PNG, JPG, WEBP, GIF)">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"></path>
           </svg>
@@ -1474,6 +1474,12 @@ export const PLAYGROUND_HTML = /* html */ `<!doctype html>
     tsv: 'text/tab-separated-values',
     xls: 'application/vnd.ms-excel',
     xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    json: 'application/json',
+    jsonl: 'application/x-ndjson',
+    ndjson: 'application/x-ndjson',
+    xml: 'application/xml',
+    zip: 'application/zip',
+    pdf: 'application/pdf',
   };
   var ALLOWED_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
 
@@ -1656,7 +1662,7 @@ export const PLAYGROUND_HTML = /* html */ `<!doctype html>
       var file = files[i];
       var meta = resolveAttachmentMeta(file);
       if (!meta) {
-        warnings.push('Định dạng không hỗ trợ: ' + file.name + ' (chỉ nhận ảnh, .csv, .tsv, .xls, .xlsx).');
+        warnings.push('Định dạng không hỗ trợ: ' + file.name + ' (chỉ nhận ảnh, .csv, .tsv, .xls, .xlsx, .json, .jsonl, .ndjson, .xml, .zip, .pdf).');
         continue;
       }
       if (meta.kind === 'image' && projectedImages + 1 > MAX_IMAGES_PER_TURN) {

@@ -10,6 +10,7 @@ import type {
 import type { TabularFileSchemaSummary } from '../../contracts/storage/tabular-manifest.interface';
 
 const DEFAULT_PROFILE_TIMEOUT_MS = 5000;
+const PDF_PROFILE_TIMEOUT_MS = 25000;
 
 @Injectable()
 export class RustTabularProfilerAdapter implements ITabularProfiler {
@@ -30,13 +31,17 @@ export class RustTabularProfilerAdapter implements ITabularProfiler {
       return null;
     }
 
+    const timeoutMs = request.filename.toLowerCase().endsWith('.pdf')
+      ? PDF_PROFILE_TIMEOUT_MS
+      : DEFAULT_PROFILE_TIMEOUT_MS;
+
     try {
       const summary =
         await this.httpClient.requestJson<TabularFileSchemaSummary>({
           url: `${baseUrl}/profile`,
           method: 'POST',
           body: request,
-          timeoutMs: DEFAULT_PROFILE_TIMEOUT_MS,
+          timeoutMs,
           signal,
         });
       if (!summary || typeof summary.format !== 'string') {

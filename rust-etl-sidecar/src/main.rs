@@ -18,7 +18,7 @@ use rust_etl_sidecar::profiler::{profile_file, ProfileOptions, ProfilerError};
 use rust_etl_sidecar::sandbox_path::{resolve_turn_file, SandboxPathError};
 
 const DEFAULT_PORT: u16 = 3020;
-const REQUEST_TIMEOUT_SECS: u64 = 30;
+const REQUEST_TIMEOUT_SECS: u64 = 60;
 const MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
 
 #[derive(Clone)]

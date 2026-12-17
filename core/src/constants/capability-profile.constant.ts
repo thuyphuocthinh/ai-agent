@@ -48,7 +48,7 @@ export const CAPABILITY_PROFILES: readonly CapabilityProfileEntry[] = [
     isGroupFallback: false,
     pinOnAttachedFiles: true,
     explicitIntentPattern:
-      /\b(duckdb|etl|etl_query|etl_transform|csv|tsv|xlsx|xls)\b/i,
+      /\b(duckdb|etl|etl_query|etl_transform|csv|tsv|xlsx|xls|json|jsonl|ndjson|xml|zip|pdf|sao\s*kê|hđđt)\b/i,
     preferWhenPattern:
       /\b(sql|join|duckdb|select|group\s*by|where|aggregate|reconcil\w*|đối soát|truy vấn|khớp khóa)\b|\.xls\b/i,
     yieldWhenPattern:
@@ -73,7 +73,7 @@ export const CAPABILITY_PROFILES: readonly CapabilityProfileEntry[] = [
     isGroupFallback: true,
     pinOnAttachedFiles: true,
     explicitIntentPattern:
-      /\b(python|pandas|run_python|enableIpc|csv|tsv|xlsx|xls|biểu đồ|chart|chạy script|viết script)\b/i,
+      /\b(python|pandas|run_python|enableIpc|csv|tsv|xlsx|xls|json|jsonl|ndjson|xml|zip|pdf|sao\s*kê|biểu đồ|chart|chạy script|viết script)\b/i,
     executionToolNames: ['run_python'],
     executionSchemaKeys: ['code'],
     quotaLimits: {
