@@ -53,5 +53,5 @@ export const COMPUTE_MISSING_OUTPUT_NUDGE =
   '[LƯU Ý TIẾN ĐỘ]: Bạn đã chạy nhiều bước thăm dò nhưng chưa tạo file đầu ra (`transformed_matrix.json` / `error_rows.csv`). Ở bước TIẾP THEO, hãy viết ngay script/SQL hoàn chỉnh để chuẩn hóa, xuất file và in bảng tóm tắt — KHÔNG chỉ chạy lệnh kiểm tra thêm.';
 
 export const SANDBOX_SUCCESS_NEXT_STEP_TEMPLATE =
-  '\n[CHỈ DẪN BƯỚC TIẾP]: {toolName} đã hoàn tất (exitCode=0). Nếu dữ liệu/file output đã tạo xong, hãy chuyển ngay sang bước tiếp theo (như batch_update_values, upload_artifact_file hoặc trả lời người dùng) — KHÔNG gọi lại {toolName} chỉ để đọc hoặc in lại file vừa xuất.';
+  '\n[CHỈ DẪN BƯỚC TIẾP]: {toolName} đã hoàn tất (exitCode=0). Số liệu đã in sẵn trong stdout — KHÔNG gọi lại {toolName}, KHÔNG gọi etl_query hay read_csv_auto để đọc lại file vừa xuất. Chỉ gọi công cụ ghi/gửi ngoài (Sheets, Drive, Email...) khi yêu cầu gốc của người dùng có chỉ định bước đó; nếu chỉ yêu cầu xử lý/tổng hợp, hãy trả lời người dùng ngay.';
 

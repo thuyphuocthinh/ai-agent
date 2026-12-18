@@ -943,6 +943,7 @@ export class TurnResolverRun {
       const { answer, toolCalls } = await this.reactLoop.run(
         {
           prompt: promptWithContext,
+          intentPrompt: task,
           provider: targetAgent.provider,
           userId,
           conversationId,

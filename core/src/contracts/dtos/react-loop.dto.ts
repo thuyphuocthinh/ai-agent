@@ -7,6 +7,8 @@ import type { RuntimeContextOptions } from '../session/chat-session.interface';
 
 export class RunReactLoopRequestDto {
   prompt: string;
+  /** Prompt ý định thuần của user (không lẫn khối [ATTACHED_FILES]), dùng cho SkillAutoload và Tool RAG. */
+  intentPrompt?: string;
   // Provider định danh (khi chạy multi-provider có thể là 'multi' hoặc provider chính)
   provider: string;
   // Danh sách nhiều providers (dành cho chế độ Multi-Provider Single Agent)

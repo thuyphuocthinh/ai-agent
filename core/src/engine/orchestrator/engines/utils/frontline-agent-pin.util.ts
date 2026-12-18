@@ -1,6 +1,21 @@
 import { CAPABILITY_PROFILES } from '@agent/core/constants';
 import type { AvailableAgentDto } from '../../../../contracts/dtos/supervisor.dto';
 import type { ICapabilityProfile } from '../../../../contracts/engine/tool-execution-guard.interface';
+import type { ITurnAttachmentRef } from '../../../../contracts/queue/job-data.interface';
+
+function matchesPreferredAttachmentExtension(
+  profile: ICapabilityProfile,
+  attachedFiles?: readonly ITurnAttachmentRef[],
+): boolean {
+  const exts = profile.preferOnAttachmentExtensions;
+  if (!exts || exts.length === 0 || !attachedFiles || attachedFiles.length === 0) {
+    return false;
+  }
+  return attachedFiles.some((file) => {
+    const rawTarget = (file.name || file.url || '').split('?')[0].toLowerCase();
+    return exts.some((ext) => rawTarget.endsWith(ext.toLowerCase()));
+  });
+}
 
 export function shouldPinCapabilityProfile(
   profile: ICapabilityProfile,
@@ -27,6 +42,7 @@ function resolveGroupExcludedProviders(
   groupProfiles: readonly ICapabilityProfile[],
   connectedProviders: ReadonlySet<string>,
   prompt: string,
+  attachedFiles?: readonly ITurnAttachmentRef[],
 ): Set<string> {
   const excluded = new Set<string>();
   const connectedInGroup = groupProfiles.filter((p) =>
@@ -36,8 +52,10 @@ function resolveGroupExcludedProviders(
     return excluded;
   }
 
-  const preferred = connectedInGroup.filter((p) =>
-    Boolean(p.preferWhenPattern?.test(prompt)),
+  const preferred = connectedInGroup.filter(
+    (p) =>
+      Boolean(p.preferWhenPattern?.test(prompt)) ||
+      matchesPreferredAttachmentExtension(p, attachedFiles),
   );
   if (preferred.length > 0) {
     const anyYielded = preferred.some((p) =>
@@ -73,6 +91,7 @@ function collectExcludedProviders(
   allProfiles: readonly ICapabilityProfile[],
   connectedProviders: ReadonlySet<string>,
   prompt: string,
+  attachedFiles?: readonly ITurnAttachmentRef[],
 ): Set<string> {
   const excluded = new Set<string>();
   const activeGroups = new Set(
@@ -88,6 +107,7 @@ function collectExcludedProviders(
       groupMembers,
       connectedProviders,
       prompt,
+      attachedFiles,
     );
     for (const provider of groupExcluded) {
       excluded.add(provider);
@@ -102,6 +122,7 @@ export function preserveRequiredFrontlineAgents(
   prompt: string,
   hasAttachedFiles: boolean,
   profiles: readonly ICapabilityProfile[] = CAPABILITY_PROFILES,
+  attachedFiles?: readonly ITurnAttachmentRef[],
 ): AvailableAgentDto[] {
   const connectedProviders = new Set(connectedAgents.map((a) => a.provider));
   const activeProfiles = profiles.filter(
@@ -118,6 +139,7 @@ export function preserveRequiredFrontlineAgents(
     profiles,
     connectedProviders,
     prompt,
+    attachedFiles,
   );
   const filtered = selected.filter((a) => !excluded.has(a.provider));
   const selectedProviders = new Set(filtered.map((a) => a.provider));

@@ -794,6 +794,28 @@ describe('ReactLoopService', () => {
           logSpy.mockRestore();
         }
       });
+
+      it('prefers dto.intentPrompt over dto.prompt for skill matching and tool lookup', async () => {
+        mockSkillMatcher.match.mockResolvedValue([SQL_SKILL]);
+
+        await service.run({
+          ...baseDto,
+          prompt: 'Đối soát sao kê\n\n[ATTACHED_FILES]\nturnId=t1\nColumns: uuid | junk',
+          intentPrompt: 'Đối soát sao kê',
+        });
+
+        expect(mockSkillMatcher.match).toHaveBeenCalledWith(
+          'Đối soát sao kê',
+          expect.anything(),
+        );
+        expect(mockMcpClient.getTools).toHaveBeenCalledWith(
+          baseDto.provider,
+          'Đối soát sao kê',
+          expect.anything(),
+          baseDto.workspaceId,
+          baseDto.userId,
+        );
+      });
     });
 
     describe('Level 1 skill catalog trong system instruction', () => {

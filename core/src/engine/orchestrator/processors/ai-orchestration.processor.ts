@@ -31,6 +31,7 @@ import { AnswerResult } from '../../../contracts/engine/orchestration-answer.typ
 import { ReducedTurnLog, reduceTurnLog } from '../../../contracts/streaming/turn-log-reducer';
 import { TurnEventRecorderService } from '../turn/turn-event-recorder.service';
 import { describeExternalServiceError } from '../../loop/utils/external-service-error.util';
+import { filterDownloadableTurnArtifacts } from '../../../common/text/turn-artifact-download.util';
 import { CancelTurnRequestDto } from '../../../contracts/dtos/orchestration.dto';
 import { TriggerClaimService } from '../../hitl/trigger-claim.service';
 import { AgentCancellationService } from '../../cancellation/agent-cancellation.service';
@@ -284,15 +285,24 @@ export class AiOrchestrationProcessor extends BaseProcessor<
       if (finalStatus === ETurnLogStatus.DONE && channelId) {
         this.compactionService?.scheduleCompaction(channelId);
       }
-      await this.cleanTurnArtifactsSafely(reply.id);
+      await this.cleanTurnArtifactsSafely(reply.id, finalStatus);
     }
   }
 
-  private async cleanTurnArtifactsSafely(turnId: string): Promise<void> {
+  private async cleanTurnArtifactsSafely(
+    turnId: string,
+    finalStatus: ETurnLogStatus,
+  ): Promise<void> {
     if (!this.tmpManager) {
       return;
     }
     try {
+      if (finalStatus === ETurnLogStatus.DONE) {
+        const files = await this.tmpManager.listTurnFiles(turnId);
+        if (filterDownloadableTurnArtifacts(files).length > 0) {
+          return;
+        }
+      }
       await this.tmpManager.cleanTurnDirIfUnpinned(turnId);
     } catch (error: unknown) {
       this.logger.warn(

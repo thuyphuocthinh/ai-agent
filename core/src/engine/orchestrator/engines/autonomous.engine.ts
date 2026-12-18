@@ -18,6 +18,7 @@ import {
   EForcedExecutionMode,
 } from '../../../contracts/engine/execution-engine.interface';
 import { IProcessAiTriggerJobData } from '@agent/core/infrastructure/queue';
+import type { ITurnAttachmentRef } from '../../../contracts/queue/job-data.interface';
 import { filterByAllowedProviders } from '../utils/allowed-providers.util';
 import {
   AnswerResult,
@@ -176,6 +177,7 @@ export class AutonomousEngine implements IExecutionEngine {
     prompt: string,
     agents: AvailableAgentDto[],
     hasAttachedFiles = false,
+    attachedFiles?: readonly ITurnAttachmentRef[],
   ): Promise<AvailableAgentDto[]> {
     const connectedAgents = agents.filter((a) => a.connected !== false);
     const jitAuthCandidates = agents.filter((a) => a.connected === false);
@@ -196,6 +198,8 @@ export class AutonomousEngine implements IExecutionEngine {
         connectedAgents,
         prompt,
         hasAttachedFiles,
+        undefined,
+        attachedFiles,
       );
       if (ranked.omittedCount > 0) {
         this.logger.log(
@@ -208,6 +212,8 @@ export class AutonomousEngine implements IExecutionEngine {
         connectedAgents,
         prompt,
         hasAttachedFiles,
+        undefined,
+        attachedFiles,
       );
     }
 
@@ -296,6 +302,7 @@ export class AutonomousEngine implements IExecutionEngine {
       routingPrompt,
       agents,
       hasAttachedFiles,
+      data.attachedFiles,
     );
 
     const connectedProviders = effectiveAgents.map((a) => a.provider);
@@ -312,6 +319,7 @@ export class AutonomousEngine implements IExecutionEngine {
 
     const requestDto: RunReactLoopRequestDto = {
       prompt,
+      intentPrompt: routingPrompt,
       provider: primaryProvider,
       providers: connectedProviders.length > 0 ? connectedProviders : [primaryProvider],
       ...buildReactRequestIdentity(data),

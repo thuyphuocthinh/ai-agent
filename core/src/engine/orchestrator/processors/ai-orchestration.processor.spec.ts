@@ -9,6 +9,7 @@ import { AiOrchestrationProcessor } from './ai-orchestration.processor';
 import { MessageClientService } from '../../streaming/message-client.service';
 import { AgentStreamService } from '../../streaming/agent-stream.service';
 import {
+  ARTIFACT_TMP_MANAGER,
   ETurnLogEntryKind,
   ETurnLogStatus,
   ITurnEventLog,
@@ -80,6 +81,10 @@ describe('AiOrchestrationProcessor', () => {
   };
   const mockRecorder = { idle: jest.fn() };
   const mockCompactionService = { scheduleCompaction: jest.fn() };
+  const mockTmpManager = {
+    listTurnFiles: jest.fn().mockResolvedValue([]),
+    cleanTurnDirIfUnpinned: jest.fn().mockResolvedValue(undefined),
+  };
 
   const stepEntry = (
     id: string,
@@ -116,6 +121,8 @@ describe('AiOrchestrationProcessor', () => {
     mockEventLog.startHeartbeat.mockReturnValue(jest.fn());
     mockEventLog.snapshot.mockResolvedValue([]);
     mockRecorder.idle.mockResolvedValue(undefined);
+    mockTmpManager.listTurnFiles.mockResolvedValue([]);
+    mockTmpManager.cleanTurnDirIfUnpinned.mockResolvedValue(undefined);
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -131,6 +138,7 @@ describe('AiOrchestrationProcessor', () => {
         { provide: TURN_EVENT_LOG, useValue: mockEventLog },
         { provide: TurnEventRecorderService, useValue: mockRecorder },
         { provide: ConversationCompactionService, useValue: mockCompactionService },
+        { provide: ARTIFACT_TMP_MANAGER, useValue: mockTmpManager },
       ],
     }).compile();
 
@@ -551,6 +559,35 @@ describe('AiOrchestrationProcessor', () => {
       );
       await runJob();
       expect(mockCompactionService.scheduleCompaction).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('Turn output artifact retention', () => {
+    it('retains downloadable output artifacts (error_rows.csv) when turn completes DONE', async () => {
+      mockTurnResolver.resolveAnswer.mockResolvedValue({ content: 'done' });
+      mockTmpManager.listTurnFiles.mockResolvedValue([
+        '5a081dfe-2b25-44b6-be53-dca2ef7f09a5.csv',
+        'error_rows.csv',
+        'manifest.json',
+      ]);
+
+      await runJob();
+
+      expect(mockTmpManager.listTurnFiles).toHaveBeenCalledWith('reply-1');
+      expect(mockTmpManager.cleanTurnDirIfUnpinned).not.toHaveBeenCalled();
+    });
+
+    it('cleans turn directory immediately when no downloadable artifacts exist or turn fails', async () => {
+      mockTurnResolver.resolveAnswer.mockResolvedValue({ content: 'chat' });
+      mockTmpManager.listTurnFiles.mockResolvedValue(['manifest.json']);
+      await runJob();
+      expect(mockTmpManager.cleanTurnDirIfUnpinned).toHaveBeenCalledWith('reply-1');
+
+      mockTmpManager.cleanTurnDirIfUnpinned.mockClear();
+      mockTurnResolver.resolveAnswer.mockRejectedValueOnce(new Error('fail'));
+      mockTmpManager.listTurnFiles.mockResolvedValue(['error_rows.csv']);
+      await runJob();
+      expect(mockTmpManager.cleanTurnDirIfUnpinned).toHaveBeenCalledWith('reply-1');
     });
   });
 });

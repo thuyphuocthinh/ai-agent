@@ -6,6 +6,11 @@ import {
   EVercelStreamChunkType,
 } from '@agent/core/constants';
 import { MessageEvent } from './message-sink.interface';
+import type {
+  AgentStreamContext,
+  AgentStreamStep,
+  PubSubStreamEnvelope,
+} from './stream-sink.interface';
 
 type MessageCreatedChunkMapper = (
   eventId: string,
@@ -83,4 +88,25 @@ export function messageEventToChunk(
     };
   }
   return null;
+}
+
+/**
+ * Tách event step từ Redis Pub/Sub và lọc bỏ gói phản hồi từ chính tiến trình hiện tại
+ * (đã được lắng nghe trực tiếp qua AgentStreamService cục bộ).
+ */
+export function extractRemotePubSubStep(
+  payload: unknown,
+  localOriginId?: string,
+): { context: AgentStreamContext; step: AgentStreamStep } | null {
+  if (!payload || typeof payload !== 'object') {
+    return null;
+  }
+  const envelope = payload as Partial<PubSubStreamEnvelope>;
+  if (localOriginId && envelope.originId && envelope.originId === localOriginId) {
+    return null;
+  }
+  if (!envelope.context || !envelope.step) {
+    return null;
+  }
+  return { context: envelope.context, step: envelope.step };
 }

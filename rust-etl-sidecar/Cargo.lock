@@ -1172,6 +1172,7 @@ dependencies = [
  "calamine",
  "csv",
  "duckdb",
+ "quick-xml",
  "serde",
  "serde_json",
  "tokio",

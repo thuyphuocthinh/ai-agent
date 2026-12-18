@@ -135,4 +135,32 @@ describe('frontline-agent-pin.util', () => {
     );
     expect(result.map((a) => a.provider)).toEqual(['sql_server', 'browser']);
   });
+
+  it('nhận diện đúng ranh giới Unicode tiếng Việt (đối soát / đối chiếu / xlsx) và file .pdf ưu tiên etl', () => {
+    const vnReconcile = preserveRequiredFrontlineAgents(
+      [connectedAgents[2]],
+      connectedAgents,
+      'Hãy đối soát sao kê ngân hàng và lọc dòng lỗi ra error_rows.csv',
+      true,
+    );
+    expect(vnReconcile.map((a) => a.provider)).toEqual(['etl']);
+
+    const vnXlsx = preserveRequiredFrontlineAgents(
+      [connectedAgents[2]],
+      connectedAgents,
+      'Đối chiếu đơn hàng trong file enterprise_orders_2500_dirty.xlsx',
+      true,
+    );
+    expect(vnXlsx.map((a) => a.provider)).toEqual(['etl']);
+
+    const pdfScan = preserveRequiredFrontlineAgents(
+      [connectedAgents[2]],
+      connectedAgents,
+      'Kiểm tra dữ liệu trong file đính kèm giúp tôi',
+      true,
+      undefined,
+      [{ url: 'http://localhost:3000/api/storage/local/att/scan.pdf', name: 'scan.pdf' }],
+    );
+    expect(pdfScan.map((a) => a.provider)).toEqual(['etl']);
+  });
 });

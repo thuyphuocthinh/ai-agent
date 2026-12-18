@@ -20,6 +20,7 @@ export interface CapabilityProfileEntry {
   readonly conflictGroup?: string;
   readonly isGroupFallback?: boolean;
   readonly pinOnAttachedFiles: boolean;
+  readonly preferOnAttachmentExtensions?: readonly string[];
   readonly explicitIntentPattern: RegExp;
   readonly preferWhenPattern?: RegExp;
   readonly yieldWhenPattern?: RegExp;
@@ -47,12 +48,13 @@ export const CAPABILITY_PROFILES: readonly CapabilityProfileEntry[] = [
     conflictGroup: 'attached-tabular',
     isGroupFallback: false,
     pinOnAttachedFiles: true,
+    preferOnAttachmentExtensions: ['.pdf', '.xml'],
     explicitIntentPattern:
-      /\b(duckdb|etl|etl_query|etl_transform|csv|tsv|xlsx|xls|json|jsonl|ndjson|xml|zip|pdf|sao\s*kê|hđđt)\b/i,
+      /(?<![\p{L}\p{N}_])(duckdb|etl|etl_query|etl_transform|csv|tsv|xlsx?|json|jsonl|ndjson|xml|zip|pdf|sao\s*kê|hđđt)(?![\p{L}\p{N}_])/iu,
     preferWhenPattern:
-      /\b(sql|join|duckdb|select|group\s*by|where|aggregate|reconcil\w*|đối soát|truy vấn|khớp khóa)\b|\.xls\b/i,
+      /(?<![\p{L}\p{N}_])(sql|join|duckdb|select|group\s*by|where|aggregate|reconcil\w*|đối\s*soát|đối\s*chiếu|truy\s*vấn|khớp\s*khóa|xlsx?|__table|__header|__items|parse_money_smart|parse_date_smart|vn_norm_name)(?![\p{L}\p{N}_])/iu,
     yieldWhenPattern:
-      /\b(python|pandas|regex|enableIpc|biểu đồ|chart)\b/i,
+      /(?<![\p{L}\p{N}_])(python|pandas|regex|enableIpc|biểu\s*đồ|chart)(?![\p{L}\p{N}_])/iu,
     executionToolNames: ['etl_query', 'etl_transform'],
     executionSchemaKeys: ['sql'],
     quotaLimits: {

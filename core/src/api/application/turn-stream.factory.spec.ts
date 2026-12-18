@@ -148,4 +148,55 @@ describe('TurnStreamFactory', () => {
       expect.any(Function),
     );
   });
+
+  it('drops Redis Pub/Sub echoes sharing the local agentStream originId while accepting remote origin steps', async () => {
+    let pubSubCallback: ((payload: unknown) => void) | undefined;
+    pubSub.subscribe.mockImplementation(async (_channel, callback) => {
+      pubSubCallback = callback;
+      return jest.fn().mockResolvedValue(undefined);
+    });
+
+    const localStream = new AgentStreamService(pubSub);
+    const factory = new TurnStreamFactory(
+      localStream,
+      messages,
+      cancellation,
+      pubSub,
+    );
+    const turn = factory.createTurn(session);
+
+    const reply = await messages.createMessage({
+      channelId: session.conversationId,
+      content: '🤖 Đang xử lý...',
+    });
+
+    await localStream.emitStep(
+      { userId: session.userId, channelId: session.conversationId, messageId: reply.id },
+      { type: 'token', text: 'Once' },
+    );
+    await localStream.flush();
+
+    pubSubCallback?.({
+      context: { userId: session.userId, channelId: session.conversationId, messageId: reply.id },
+      step: { type: 'token', text: 'Once' },
+      originId: localStream.getOriginId(),
+    });
+    pubSubCallback?.({
+      context: { userId: session.userId, channelId: session.conversationId, messageId: reply.id },
+      step: { type: 'token', text: ' Remote' },
+      originId: 'remote-worker-node',
+    });
+    pubSubCallback?.({
+      context: { userId: session.userId, channelId: session.conversationId, messageId: reply.id },
+      step: { type: 'done' },
+      originId: 'remote-worker-node',
+    });
+
+    const chunks = await readAll(turn.stream);
+    const deltas = chunks
+      .filter((c) => c.type === 'text-delta')
+      .map((c) => (c as { delta: string }).delta);
+    expect(deltas).toEqual(['Once', ' Remote']);
+    await localStream.onModuleDestroy();
+  });
 });

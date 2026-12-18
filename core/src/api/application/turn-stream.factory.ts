@@ -18,7 +18,10 @@ import {
 } from '../../contracts';
 import { AgentStreamService } from '../../engine/streaming/agent-stream.service';
 import { MessageClientService } from '../../engine/streaming/message-client.service';
-import { messageEventToChunk } from '../../contracts/streaming/message-event-chunk';
+import {
+  extractRemotePubSubStep,
+  messageEventToChunk,
+} from '../../contracts/streaming/message-event-chunk';
 import { AgentCancellationService } from '../../engine/cancellation/agent-cancellation.service';
 import { RedisPubSubStreamService } from '../../infrastructure/redis/redis-pubsub-stream.service';
 
@@ -71,11 +74,16 @@ export class TurnStreamFactory {
       if (!this.pubSub || subscribedChannels.has(msgId)) return;
       subscribedChannels.add(msgId);
       const channel = CACHE.ORCHESTRATION.KEYS.STREAM_CHANNEL(msgId);
+      let localOriginId: string | undefined;
+      if (typeof this.agentStream.getOriginId === 'function') {
+        localOriginId = this.agentStream.getOriginId();
+      }
       this.pubSub
-        .subscribe(channel, (payload: any) => {
+        .subscribe(channel, (payload: unknown) => {
           if (closed) return;
-          if (payload?.step && payload?.context) {
-            adapter.handle(payload.context, payload.step);
+          const remote = extractRemotePubSubStep(payload, localOriginId);
+          if (remote) {
+            adapter.handle(remote.context, remote.step);
           }
         })
         .then((unsub) => {

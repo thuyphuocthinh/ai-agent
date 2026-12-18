@@ -44,4 +44,11 @@ export interface IStreamSink {
   emitStep(context: AgentStreamContext, step: AgentStreamStep): Promise<void>;
   emitToken(context: AgentStreamContext, token: string): Promise<void>;
   flush(): Promise<void>;
+  getOriginId?(): string;
+}
+
+export interface PubSubStreamEnvelope {
+  context: AgentStreamContext;
+  step: AgentStreamStep;
+  originId?: string;
 }

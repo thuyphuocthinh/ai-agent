@@ -210,12 +210,13 @@ export class ReactLoopService {
       }
       return fn();
     };
+    const matchingPrompt = dto.intentPrompt || dto.prompt;
     const [{ mcpTools, toolToProviderMap }, systemInstruction, skillMatches] =
       await runWithAuth(() =>
         Promise.all([
           this.loadToolsForProviders(
             targetProviders,
-            dto.prompt,
+            matchingPrompt,
             signal,
             dto.workspaceId,
             dto.userId,
@@ -232,7 +233,7 @@ export class ReactLoopService {
           ),
         forcedSkillSlugs.length > 0
           ? Promise.resolve<ISkillMatch[]>([])
-            : this.loadSkillMatches(dto.prompt, dto.workspaceId),
+            : this.loadSkillMatches(matchingPrompt, dto.workspaceId),
         ]),
       );
 

@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto';
 import { Inject, Injectable, Logger, OnModuleDestroy, Optional } from '@nestjs/common';
 import { EAgentStreamStepType, CACHE } from '@agent/core/constants';
 import {
@@ -20,6 +21,7 @@ interface PendingTokenBatch {
 @Injectable()
 export class AgentStreamService implements IStreamSink, OnModuleDestroy {
   private readonly logger = new Logger(AgentStreamService.name);
+  private readonly originId = randomUUID();
   private readonly pendingTokenBatches = new Map<string, PendingTokenBatch>();
   private readonly listeners: ((
     context: AgentStreamContext,
@@ -33,6 +35,10 @@ export class AgentStreamService implements IStreamSink, OnModuleDestroy {
     @Inject(TURN_EVENT_LOG)
     private readonly eventLog?: ITurnEventLog,
   ) { }
+
+  getOriginId(): string {
+    return this.originId;
+  }
 
   onStep(
     listener: (context: AgentStreamContext, step: AgentStreamStep) => void,
@@ -66,7 +72,11 @@ export class AgentStreamService implements IStreamSink, OnModuleDestroy {
 
     if (this.pubSub && context.messageId) {
       const channel = CACHE.ORCHESTRATION.KEYS.STREAM_CHANNEL(context.messageId);
-      void this.pubSub.publish(channel, { context, step });
+      void this.pubSub.publish(channel, {
+        context,
+        step,
+        originId: this.originId,
+      });
     }
 
     this.appendToLog(context, step);
@@ -127,7 +137,11 @@ export class AgentStreamService implements IStreamSink, OnModuleDestroy {
       const channel = CACHE.ORCHESTRATION.KEYS.STREAM_CHANNEL(
         batch.context.messageId,
       );
-      void this.pubSub.publish(channel, { context: batch.context, step });
+      void this.pubSub.publish(channel, {
+        context: batch.context,
+        step,
+        originId: this.originId,
+      });
     }
 
     this.appendToLog(batch.context, step);
