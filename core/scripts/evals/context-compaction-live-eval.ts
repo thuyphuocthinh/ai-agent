@@ -3,12 +3,12 @@
  * 12 lượt hội thoại liên tục -> Rolling Compaction 2 lần -> Context Editing ->
  * Hỏi lại thông tin ở turn đầu tiên sau khi dữ liệu cũ đã bị nén ra khỏi cửa sổ recentTurns.
  *
- * Chạy: `pnpm --filter @agent/core exec ts-node -r tsconfig-paths/register scripts/context-compaction-live-eval.ts`
+ * Chạy: `pnpm eval:compaction` (hoặc `pnpm --filter @agent/core eval:compaction`)
  * Yêu cầu: PostgreSQL đang chạy (DATABASE_URL) và có OPENAI_API_KEY trong .env / core/.env.
  */
 import { config as loadEnv } from 'dotenv';
 
-loadEnv({ quiet: true, path: ['.env', '../.env'] });
+loadEnv({ quiet: true, path: ['.env', '../.env', '../../.env'] });
 
 import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs/promises';
@@ -25,14 +25,14 @@ import {
   resolveDataCharBudget,
   resolveHistoryCharBudget,
   resolveMemoryCharBudget,
-} from '../src/common/text/token-budget.util';
-import { CONVERSATION_COMPACTION_REPOSITORY } from '../src/contracts/memory/conversation-compaction.interface';
-import { CONVERSATION_HISTORY_SEARCH_REPOSITORY } from '../src/contracts/memory/conversation-history-search.interface';
-import { CONVERSATION_ARTIFACT_STORE } from '../src/contracts/storage/conversation-artifact.interface';
+} from '../../src/common/text/token-budget.util';
+import { CONVERSATION_COMPACTION_REPOSITORY } from '../../src/contracts/memory/conversation-compaction.interface';
+import { CONVERSATION_HISTORY_SEARCH_REPOSITORY } from '../../src/contracts/memory/conversation-history-search.interface';
+import { CONVERSATION_ARTIFACT_STORE } from '../../src/contracts/storage/conversation-artifact.interface';
 import {
   CallToolRequestDto,
   CallToolResponseDto,
-} from '../src/contracts/dtos/mcp.dto';
+} from '../../src/contracts/dtos/mcp.dto';
 import {
   EXECUTION_ENGINE_REGISTRY,
   EXECUTION_ROUTER,
@@ -41,41 +41,41 @@ import {
   STREAM_SINK,
   TOOL_PROVIDER,
   ToolContext,
-} from '../src/contracts';
-import { PrismaService } from '../src/infrastructure/database/prisma.service';
-import { PrismaConversationCompactionRepository } from '../src/infrastructure/database/adapters/prisma-conversation-compaction.repository';
-import { PrismaConversationHistorySearchRepository } from '../src/infrastructure/database/adapters/prisma-conversation-history-search.repository';
-import { PrismaMessageSink } from '../src/infrastructure/database/adapters/prisma-message-sink';
-import { LocalConversationArtifactStore } from '../src/infrastructure/storage/local-conversation-artifact.store';
-import { NativeToolRegistryService } from '../src/infrastructure/tools/native/native-tool-registry.service';
-import { ReadConversationArtifactTool } from '../src/infrastructure/tools/native/read-conversation-artifact.tool';
-import { SearchConversationHistoryTool } from '../src/infrastructure/tools/native/search-conversation-history.tool';
-import { McpToolConnectorService } from '../src/infrastructure/tools/mcp/mcp-tool-connector.service';
-import { McpAuthClientService } from '../src/infrastructure/tools/mcp/mcp-auth-client.service';
-import { DynamicProviderService } from '../src/infrastructure/tools/dynamic/dynamic-provider.service';
-import { CircuitBreakerService } from '../src/infrastructure/resilience/circuit-breaker.service';
-import { MetricsRegistryService } from '../src/infrastructure/resilience/metrics-registry.service';
-import { MemoryManagerService } from '../src/memory/memory-manager.service';
-import { AgentCancellationService } from '../src/engine/cancellation/agent-cancellation.service';
-import { ApprovalContinuationPlannerService } from '../src/engine/hitl/approval-continuation-planner.service';
-import { CheckpointPauseService } from '../src/engine/hitl/checkpoint-pause.service';
-import { ReactLoopService } from '../src/engine/loop/react-loop.service';
-import { AnthropicStrategy } from '../src/engine/strategy/anthropic/anthropic.strategy';
-import { DeepSeekStrategy } from '../src/engine/strategy/deepseek/deepseek.strategy';
-import { GeminiStrategy } from '../src/engine/strategy/gemini/gemini.strategy';
-import { LlmStrategyFactory } from '../src/engine/strategy/llm-strategy.factory';
-import { MockStrategy } from '../src/engine/strategy/mock/mock.strategy';
-import { OpenAiStrategy } from '../src/engine/strategy/openai/openai.strategy';
-import { AgentStreamService } from '../src/engine/streaming/agent-stream.service';
-import { MessageClientService } from '../src/engine/streaming/message-client.service';
-import { AgentRankingService } from '../src/engine/supervisor/agent-ranking.service';
-import { SupervisorPromptBuilder } from '../src/engine/supervisor/supervisor-prompt.builder';
-import { SupervisorService } from '../src/engine/supervisor/supervisor.service';
-import { AutonomousEngine } from '../src/engine/orchestrator/engines/autonomous.engine';
-import { ExecutionEngineRegistryService } from '../src/engine/orchestrator/engines/execution-engine-registry.service';
-import { SmartExecutionRouter } from '../src/engine/orchestrator/engines/smart-execution-router.service';
-import { TurnResolverService } from '../src/engine/orchestrator/turn/turn-resolver.service';
-import { ConversationCompactionService } from '../src/engine/orchestrator/context/conversation-compaction.service';
+} from '../../src/contracts';
+import { PrismaService } from '../../src/infrastructure/database/prisma.service';
+import { PrismaConversationCompactionRepository } from '../../src/infrastructure/database/adapters/prisma-conversation-compaction.repository';
+import { PrismaConversationHistorySearchRepository } from '../../src/infrastructure/database/adapters/prisma-conversation-history-search.repository';
+import { PrismaMessageSink } from '../../src/infrastructure/database/adapters/prisma-message-sink';
+import { LocalConversationArtifactStore } from '../../src/infrastructure/storage/local-conversation-artifact.store';
+import { NativeToolRegistryService } from '../../src/infrastructure/tools/native/native-tool-registry.service';
+import { ReadConversationArtifactTool } from '../../src/infrastructure/tools/native/read-conversation-artifact.tool';
+import { SearchConversationHistoryTool } from '../../src/infrastructure/tools/native/search-conversation-history.tool';
+import { McpToolConnectorService } from '../../src/infrastructure/tools/mcp/mcp-tool-connector.service';
+import { McpAuthClientService } from '../../src/infrastructure/tools/mcp/mcp-auth-client.service';
+import { DynamicProviderService } from '../../src/infrastructure/tools/dynamic/dynamic-provider.service';
+import { CircuitBreakerService } from '../../src/infrastructure/resilience/circuit-breaker.service';
+import { MetricsRegistryService } from '../../src/infrastructure/resilience/metrics-registry.service';
+import { MemoryManagerService } from '../../src/memory/memory-manager.service';
+import { AgentCancellationService } from '../../src/engine/cancellation/agent-cancellation.service';
+import { ApprovalContinuationPlannerService } from '../../src/engine/hitl/approval-continuation-planner.service';
+import { CheckpointPauseService } from '../../src/engine/hitl/checkpoint-pause.service';
+import { ReactLoopService } from '../../src/engine/loop/react-loop.service';
+import { AnthropicStrategy } from '../../src/engine/strategy/anthropic/anthropic.strategy';
+import { DeepSeekStrategy } from '../../src/engine/strategy/deepseek/deepseek.strategy';
+import { GeminiStrategy } from '../../src/engine/strategy/gemini/gemini.strategy';
+import { LlmStrategyFactory } from '../../src/engine/strategy/llm-strategy.factory';
+import { MockStrategy } from '../../src/engine/strategy/mock/mock.strategy';
+import { OpenAiStrategy } from '../../src/engine/strategy/openai/openai.strategy';
+import { AgentStreamService } from '../../src/engine/streaming/agent-stream.service';
+import { MessageClientService } from '../../src/engine/streaming/message-client.service';
+import { AgentRankingService } from '../../src/engine/supervisor/agent-ranking.service';
+import { SupervisorPromptBuilder } from '../../src/engine/supervisor/supervisor-prompt.builder';
+import { SupervisorService } from '../../src/engine/supervisor/supervisor.service';
+import { AutonomousEngine } from '../../src/engine/orchestrator/engines/autonomous.engine';
+import { ExecutionEngineRegistryService } from '../../src/engine/orchestrator/engines/execution-engine-registry.service';
+import { SmartExecutionRouter } from '../../src/engine/orchestrator/engines/smart-execution-router.service';
+import { TurnResolverService } from '../../src/engine/orchestrator/turn/turn-resolver.service';
+import { ConversationCompactionService } from '../../src/engine/orchestrator/context/conversation-compaction.service';
 
 const EVAL_MODEL = 'gpt-4o-mini';
 const DEFAULT_EVAL_TURNS = 18;

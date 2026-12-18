@@ -1,19 +1,19 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { z } from 'zod';
-import { ToolOutputCompressor } from '../../common/text/tool-output-compressor';
-import { AutonomousEngine } from '../../engine/orchestrator/engines/autonomous.engine';
-import { DeterministicSequenceRunner } from '../../engine/orchestrator/engines/deterministic/deterministic-sequence.runner';
+import { ToolOutputCompressor } from '../../src/common/text/tool-output-compressor';
+import { AutonomousEngine } from '../../src/engine/orchestrator/engines/autonomous.engine';
+import { DeterministicSequenceRunner } from '../../src/engine/orchestrator/engines/deterministic/deterministic-sequence.runner';
 import {
   ECheckpointKind,
   EApprovalAction,
-} from '../../constants/orchestration.enum';
-import { AnswerResult } from '../../contracts/engine/orchestration-answer.types';
-import { ClarificationRequiredError } from '../../contracts/engine/clarification-required.error';
-import { ReactLoopService } from '../../engine/loop/react-loop.service';
-import { AgentCancellationService } from '../../engine/cancellation/agent-cancellation.service';
-import { CheckpointPauseService } from '../../engine/hitl/checkpoint-pause.service';
-import { MetricsRegistryService } from '../../infrastructure/resilience/metrics-registry.service';
+} from '../../src/constants/orchestration.enum';
+import { AnswerResult } from '../../src/contracts/engine/orchestration-answer.types';
+import { ClarificationRequiredError } from '../../src/contracts/engine/clarification-required.error';
+import { ReactLoopService } from '../../src/engine/loop/react-loop.service';
+import { AgentCancellationService } from '../../src/engine/cancellation/agent-cancellation.service';
+import { CheckpointPauseService } from '../../src/engine/hitl/checkpoint-pause.service';
+import { MetricsRegistryService } from '../../src/infrastructure/resilience/metrics-registry.service';
 
 const BOLD = '\x1b[1m';
 const GREEN = '\x1b[32m';
@@ -26,7 +26,10 @@ async function main() {
   console.log(`${BOLD}${CYAN}   KIỂM CHỨNG THỰC TẾ 4 LỖ HỔNG CỐT LÕI (ENGINE HARDENING & RESILIENCE)${RESET}`);
   console.log(`${BOLD}======================================================================${RESET}\n`);
 
-  const datasetPath = path.resolve(__dirname, 'datasets/enterprise-cross-system-mapping.dataset.json');
+  const datasetPath = path.resolve(
+    __dirname,
+    '../../src/tests/evals/datasets/enterprise-cross-system-mapping.dataset.json',
+  );
   const rawDataset = fs.readFileSync(datasetPath, 'utf8');
   const dataset = JSON.parse(rawDataset);
 

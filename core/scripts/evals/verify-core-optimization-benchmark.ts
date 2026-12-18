@@ -1,13 +1,13 @@
-import { capToolResultSize } from '../../common/text/token-budget.util';
-import { ToolOutputCompressor } from '../../common/text/tool-output-compressor';
-import { AgentRankingService } from '../../engine/supervisor/agent-ranking.service';
-import { AvailableAgentDto } from '../../contracts/dtos/supervisor.dto';
-import { ToolCallExecutor } from '../../engine/loop/tool-call-executor';
-import { ToolRepeatGuard } from '../../engine/loop/guards/tool-repeat-guard';
-import { InsertAccumulator } from '../../engine/loop/guards/insert-accumulator';
-import { ToolRiskGate } from '../../engine/loop/guards/tool-risk-gate';
-import { RunReactLoopRequestDto } from '../../contracts/dtos/react-loop.dto';
-import { ORCHESTRATION_CONSTANTS } from '../../constants';
+import { capToolResultSize } from '../../src/common/text/token-budget.util';
+import { ToolOutputCompressor } from '../../src/common/text/tool-output-compressor';
+import { AgentRankingService } from '../../src/engine/supervisor/agent-ranking.service';
+import { AvailableAgentDto } from '../../src/contracts/dtos/supervisor.dto';
+import { ToolCallExecutor } from '../../src/engine/loop/tool-call-executor';
+import { ToolRepeatGuard } from '../../src/engine/loop/guards/tool-repeat-guard';
+import { InsertAccumulator } from '../../src/engine/loop/guards/insert-accumulator';
+import { ToolRiskGate } from '../../src/engine/loop/guards/tool-risk-gate';
+import { RunReactLoopRequestDto } from '../../src/contracts/dtos/react-loop.dto';
+import { ORCHESTRATION_CONSTANTS } from '../../src/constants';
 import { Logger } from '@nestjs/common';
 
 const BOLD = '\x1b[1m';
@@ -120,7 +120,9 @@ async function main() {
     },
   };
 
-  const agentRankingService = new AgentRankingService(mockEmbeddingProvider as any);
+  const agentRankingService = new AgentRankingService(
+    mockEmbeddingProvider as unknown as ConstructorParameters<typeof AgentRankingService>[0],
+  );
 
   // 10 providers kết nối đồng thời với 26 tools tổng cộng
   const all10Agents: AvailableAgentDto[] = [
@@ -176,21 +178,29 @@ async function main() {
   // ========================================================================================
   console.log(`\n\n${BOLD}${YELLOW}► TEST 3: CƠ CHẾ SELF-HEALING KÈM TRẦN CHẶN FAIL-FAST (AC-10)${RESET}`);
 
-function createSimpleMock() {
-  const queue: any[] = [];
-  const fn: any = async (...args: any[]) => {
-    if (queue.length > 0) {
-      const next = queue.shift();
-      return typeof next === 'function' ? next(...args) : next;
-    }
-    return undefined;
-  };
-  fn.mockResolvedValueOnce = (val: any) => {
-    queue.push(val);
+  interface QueuedMockFn {
+    (...args: unknown[]): Promise<unknown>;
+    mockResolvedValueOnce(val: unknown): QueuedMockFn;
+  }
+
+  function createSimpleMock(): QueuedMockFn {
+    const queue: unknown[] = [];
+    const fn = (async (...args: unknown[]) => {
+      if (queue.length > 0) {
+        const next = queue.shift();
+        if (typeof next === 'function') {
+          return (next as (...params: unknown[]) => unknown)(...args);
+        }
+        return next;
+      }
+      return undefined;
+    }) as QueuedMockFn;
+    fn.mockResolvedValueOnce = (val: unknown) => {
+      queue.push(val);
+      return fn;
+    };
     return fn;
-  };
-  return fn;
-}
+  }
 
   const mockToolProvider = {
     callTool: createSimpleMock(),
@@ -199,6 +209,7 @@ function createSimpleMock() {
   const mockMemory = { buildBudget: () => ({ toolResultCharBudget: 50000 }) };
   const logger = new Logger('Test');
 
+  type ExecutorDeps = ConstructorParameters<typeof ToolCallExecutor>[1];
   const executor = new ToolCallExecutor(
     {
       dto: {
@@ -215,9 +226,9 @@ function createSimpleMock() {
       signal: new AbortController().signal,
     },
     {
-      toolProvider: mockToolProvider as any,
-      streamSink: mockStream as any,
-      memoryManager: mockMemory as any,
+      toolProvider: mockToolProvider as unknown as ExecutorDeps['toolProvider'],
+      streamSink: mockStream as unknown as ExecutorDeps['streamSink'],
+      memoryManager: mockMemory as unknown as ExecutorDeps['memoryManager'],
       logger,
       repeatGuard: new ToolRepeatGuard(),
       insertAccumulator: new InsertAccumulator(),
@@ -226,7 +237,7 @@ function createSimpleMock() {
         isAutoApprovableInsert: () => false,
         checkBulkInsertShortfall: async () => null,
         clearAccumulatorFor: () => {},
-      } as any,
+      } as unknown as ExecutorDeps['riskGate'],
     },
   );
 

@@ -1,6 +1,6 @@
 // Hiệu chỉnh ngưỡng nạp skill tự động: nhận điểm khớp thật của một bộ prompt có
 // nhãn rồi cho biết ngưỡng nào phân loại đúng toàn bộ (hàm thuần, dùng bởi
-// scripts/skill-match-eval.ts với embedding thật).
+// scripts/evals/skill-match-eval.ts với embedding thật).
 
 export interface LabelledPrompt {
   prompt: string;

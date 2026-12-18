@@ -14,7 +14,7 @@ export interface SkillAutoloadConfig {
   timeoutMs: number;
 }
 
-// minScore chốt bằng embedding thật (script skill:eval): khoảng đúng toàn bộ (0.388, 0.454].
+// minScore chốt bằng embedding thật (script eval:skill): khoảng đúng toàn bộ (0.388, 0.454].
 // Lưu ý: `metadata.triggers` của skill seed trùng bộ prompt trong skill-match-eval.prompts.json
 // nên khoảng này chưa được kiểm chứng ngoài mẫu — cần bộ prompt giữ riêng (held-out).
 export const SKILL_AUTOLOAD_DEFAULTS: SkillAutoloadConfig = {

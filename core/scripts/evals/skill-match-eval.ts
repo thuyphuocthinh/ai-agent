@@ -1,29 +1,29 @@
 /**
  * Hiệu chỉnh ngưỡng nạp skill tự động bằng embedding THẬT và skill thật trong DB.
  *
- * Chạy: `pnpm --filter @agent/core skill:eval` (cần DATABASE_URL, OPENAI_API_KEY và đã
+ * Chạy: `pnpm eval:skill` (hoặc `pnpm --filter @agent/core eval:skill`, cần DATABASE_URL, OPENAI_API_KEY và đã
  * `pnpm seed:skills`). In điểm khớp của từng prompt có nhãn
- * (scripts/skill-match-eval.prompts.json), khoảng ngưỡng phân loại đúng toàn bộ và
+ * (scripts/evals/skill-match-eval.prompts.json), khoảng ngưỡng phân loại đúng toàn bộ và
  * ngưỡng khuyến nghị; thoát khác 0 nếu ngưỡng hiện hành (SKILL_AUTOLOAD_MIN_SCORE hoặc
  * mặc định) phân loại sai ít nhất một prompt.
  */
 import { config as loadEnv } from 'dotenv';
 
-loadEnv({ path: ['.env', '../.env'] });
+loadEnv({ path: ['.env', '../.env', '../../.env'] });
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { readSkillAutoloadConfig } from '../src/common/skill-autoload.config';
-import { OpenAiEmbeddingProvider } from '../src/infrastructure/embedding/openai-embedding.provider';
-import { PrismaService } from '../src/infrastructure/database/prisma.service';
-import { SkillCatalogService } from '../src/memory/skill/skill-catalog.service';
-import { SkillMatchService } from '../src/memory/skill/skill-match.service';
+import { readSkillAutoloadConfig } from '../../src/common/skill-autoload.config';
+import { OpenAiEmbeddingProvider } from '../../src/infrastructure/embedding/openai-embedding.provider';
+import { PrismaService } from '../../src/infrastructure/database/prisma.service';
+import { SkillCatalogService } from '../../src/memory/skill/skill-catalog.service';
+import { SkillMatchService } from '../../src/memory/skill/skill-match.service';
 import {
   findFailures,
   findPassingThresholdRange,
   LabelledPrompt,
   ScoredPrompt,
-} from '../src/memory/skill/skill-match-calibration.util';
+} from '../../src/memory/skill/skill-match-calibration.util';
 
 const TENANT_ID = 'default';
 
